@@ -23,6 +23,19 @@ export PYTHONHASHSEED=0
 
 ext_die() { echo "${0##*/}: $*" >&2; exit 1; }
 
+# The video libraries need the archiver and ranlib, not an ELF toolchain.
+ext_archive_tools() {
+	if [ "$(uname -s)" = Darwin ]; then
+		EXT_AR=$(/usr/bin/xcrun --find ar)
+		EXT_RANLIB=$(/usr/bin/xcrun --find ranlib)
+		EXT_NM=$(/usr/bin/xcrun --find nm)
+	else
+		ext_need llvm
+		EXT_AR=$LLVM/llvm-ar EXT_RANLIB=$LLVM/llvm-ranlib EXT_NM=$LLVM/llvm-nm
+	fi
+	export EXT_AR EXT_RANLIB EXT_NM
+}
+
 # ext_need TOOL... : stop with where to get it when a tool is missing
 ext_need() {
 	local t
@@ -75,10 +88,10 @@ ext_git() {
 # ext_file URL SHA256 FILE: FILE downloaded once and checked
 ext_file() {
 	local url=$1 sum=$2 file=$3
-	if [ ! -f "$file" ] || ! echo "$sum  $file" | sha256sum -c --quiet - 2>/dev/null; then
+	if [ ! -f "$file" ] || ! echo "$sum  $file" | sha256sum -c - > /dev/null 2>/dev/null; then
 		mkdir -p "$(dirname "$file")"
 		curl -sSL --fail -o "$file.part" "$url" || ext_die "could not download $url"
-		echo "$sum  $file.part" | sha256sum -c --quiet - || { rm -f "$file.part"; ext_die "$url: wrong SHA-256"; }
+		echo "$sum  $file.part" | sha256sum -c - > /dev/null || { rm -f "$file.part"; ext_die "$url: wrong SHA-256"; }
 		mv "$file.part" "$file"
 	fi
 }

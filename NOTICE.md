@@ -14,6 +14,29 @@
 - `tools/`, `workbench/`, `arch/arm64/boot/dts/`, `bench`, `build.config.*` of this repository and the documentation written
   for it: MIT (`LICENSES/preferred/MIT`).
 
+## OnePlus 15T (fairlady)
+
+The port here builds on [melvincarroz/ios-hyper](https://github.com/melvincarroz/ios-hyper).
+Existing code retains its upstream notices and licences. The OnePlus device package and host tools follow the
+terms above. Files with their own SPDX identifiers retain those terms.
+
+- The SPI engine and S3910 controller in [drivers/board/fairlady](drivers/board/fairlady/) are adapted from
+  [GeniSpi and NativeHidInput via the Run160 sources](https://github.com/Osilvfe/UniXNU-fairlady/tree/fb06775a686abbf5cfdbd285f0438e9fabafe93d/patches/run160/upstream).
+  Both are BSD-2-Clause-Patent. See [LICENSE.GeniSpi](drivers/board/fairlady/LICENSE.GeniSpi) and
+  [LICENSE.HID](drivers/board/fairlady/LICENSE.HID). The OnePlus integration adds C.25 power and clock sequencing,
+  TouchComm v1 handling and the connection to the common input queue.
+- [Osilvfe/UniXNU-fairlady](https://github.com/Osilvfe/UniXNU-fairlady) provided board bring-up and watchdog
+  protocol references. The PLZ110 option in the Mu BootShim patch implements the
+  [v10 handoff by luuuzzzz](https://github.com/luuuzzzz/UniXNU-fairlady/blob/7f36c461b10e57d261652e74f0bd2c79f5f35056/uefi-overlay/BootShim/BootShim.S).
+  UEFI debug text uses Mu-Silicium's own copy of the AOSP font.
+- The [OnePlus SM8850 kernel and device trees](https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8850/tree/d447f713d6403f707a2910383495f4ada98cfa4d)
+  and C.25 measurements informed the board wiring and peripheral checks. The build fetches Mu-Silicium, its
+  dependencies and the shared OnePlus 15 driver set at pinned revisions. No extracted firmware or phone backups
+  are shipped in this fork.
+- The native graphics build uses the existing Turnip and metal2vulkan revisions. It builds a local copy of the
+  [Rust standard library](https://github.com/rust-lang/rust) (MIT or Apache-2.0) with arm64e pthread callbacks.
+  [Build inputs](tools/ios-hyper/fairlady/sources.py) include the device tree compiler's libfdt.
+
 ## From pandora-ios (the Xiaomi 17 Pro)
 
 Most of the Xiaomi 17 Pro's support is by liuran001, from pandora-ios (github.com/liuran001/pandora-ios), a port built on this

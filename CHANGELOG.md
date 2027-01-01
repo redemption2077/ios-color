@@ -1,6 +1,15 @@
 # Changelog
 
-What changed on the phone since the first release, oldest first.
+## OnePlus 15T · 2027-01-01
+
+- PLZ110 on ColorOS C.25 reached the iOS 27 Home Screen from the A-slot menu and a persistent 128 GB DSU.
+- Eight cores, native UFS, AA616 display, Adreno 840 v2 composition, S3910 touch and PMIC buttons. Opening Settings,
+  swiping Home and returning to ColorOS were tested on the device.
+- [Device notes](Documentation/fairlady.md) cover the current limits, build and recovery.
+
+---
+
+The remaining entries are the upstream Xiaomi changelog, oldest first.
 
 ## 2026-12-13
 

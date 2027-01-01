@@ -9,7 +9,7 @@ usage: tools/ios-hyper/phone/update-system.py SYSTEM.apfs             check ever
 (The check and --compare put two small text files in /data/local/tmp/ioshyper-update -- the plan and the phone's half,
 which checks the plan there -- and take them away again; --write puts a copy of the image there too.)
 
-The phone in HyperOS, USB debugging on, root for the shell (KernelSU/Magisk: "Shell"), and iOS already on its storage
+The phone in HyperOS or ColorOS, USB debugging on, root for the shell (KernelSU/Magisk: "Shell"), and iOS already on its storage
 (install-system.sh made the DSU). SYSTEM.apfs is the build's system27.apfs.
 
 (2026-12-14) Where iOS is. The DSU that install-system.sh makes (Android's Dynamic System Update image "system_gsi",
@@ -195,7 +195,7 @@ def parse_lp_metadata(data):
 
 # ---- the new image --------------------------------------------------------------------------------------------------
 
-def check_image(path, system_end):
+def check_image(path, system_end, board=None):
     """(blocks, sha256) of a system image that may go into the DSU's system part; Refused for anything else"""
     try:
         size = os.path.getsize(path)
@@ -217,6 +217,9 @@ def check_image(path, system_end):
                 if [v.volname for v in vols] != [VOLUME]:
                     why = 'its volumes are %s, not one "%s"' % ([v.volname for v in vols], VOLUME)
                 else:
+                    native = vols[0].lookup('/usr/share/ios-hyper/fairlady')
+                    if board and (board == 'fairlady') != bool(native and native[1] == 8):
+                        why = f'wrong system image for {board}'
                     for f in LAUNCHERS:
                         found = vols[0].lookup(f)
                         if found is None or found[1] != 8:
@@ -339,12 +342,23 @@ def phone_sha(phone, path):
     return phone.su('sha256sum < %s 2>/dev/null' % shlex.quote(phone.p(path)))[:64]
 
 
+def phone_board(phone):
+    device = phone.su('getprop ro.product.device').strip()
+    if device in ('popsicle', 'pandora'):
+        return device
+    if device == 'OP64DDL1' and phone.su('getprop ro.product.model').strip() == 'PLZ110' and \
+            phone.su('getprop ro.build.version.ota').strip() == 'PLZ110_11.C.25_1250_202612042338':
+        return 'fairlady'
+    raise Refused(f'unsupported Android device or firmware: {device}')
+
+
 def inspect(phone, system_end):
     """everything about the phone's DSU this needs, read and checked; writes nothing"""
     if phone.run('get-state').strip() != 'device':
         raise Refused('no phone in HyperOS on adb')
-    if phone.su('getprop ro.product.device').strip() not in ('popsicle', 'pandora'):
-        raise Refused('this is not a Xiaomi 17 Pro Max (popsicle) or 17 Pro (pandora)')
+    board = phone_board(phone)
+    if board == 'fairlady' and system_end != system_end_blocks(BOARD_DTS.replace('/popsicle/', '/fairlady/')):
+        raise Refused('fairlady DSU boundary mismatch')
     if phone.su('id -u').strip() != '0':
         raise Refused('no root for the shell (grant "Shell" in KernelSU/Magisk)')
     if phone.su('getprop ro.gsid.image_running').strip() == '1':
@@ -397,10 +411,15 @@ def inspect(phone, system_end):
         raise Refused('the DSU is %s: no room for iOS\'s data after the system part' % gb(dsu['blocks'] * BS))
 
     # the DSU's own files are as large as its extents
-    names = [n for n in phone.su('ls %s 2>/dev/null' % phone.p(DSU_DIR)).split() if re.fullmatch(r'system_gsi\.img\.\d{4}', n)]
+    dsu_dir = DSU_DIR
+    if board == 'fairlady':
+        if meta_path != META_DIR + '/ioshyper/lp_metadata':
+            raise Refused('not the ios-hyper DSU on this PLZ110')
+        dsu_dir += '/ioshyper'
+    names = [n for n in phone.su('ls %s 2>/dev/null' % phone.p(dsu_dir)).split() if re.fullmatch(r'system_gsi\.img\.\d{4}', n)]
     if not names:
-        raise Refused('no system_gsi.img.NNNN in %s' % DSU_DIR)
-    sizes = phone.su('stat -c %%s %s' % ' '.join(phone.p(DSU_DIR + '/' + n) for n in names)).split()
+        raise Refused('no system_gsi.img.NNNN in %s' % dsu_dir)
+    sizes = phone.su('stat -c %%s %s' % ' '.join(phone.p(dsu_dir + '/' + n) for n in names)).split()
     if len(sizes) != len(names) or not all(s.isdigit() for s in sizes) or sum(map(int, sizes)) != dsu['blocks'] * BS:
         raise Refused('the DSU\'s files (%s) are not as large as its extents (%d bytes)' % (' + '.join(sizes), dsu['blocks'] * BS))
 
@@ -497,15 +516,21 @@ def follow(phone, log):
 def main(argv):
     flags = [a for a in argv if a.startswith('--')]
     args = [a for a in argv if not a.startswith('--')]
-    if len(args) != 1 or len(flags) > 1 or any(f not in ('--write', '--compare') for f in flags):
+    if len(args) != 1 or len(flags) > 1 or any(f not in ('--write', '--compare', '--check-install') for f in flags):
         print(__doc__.split('\n\n')[1], file=sys.stderr)
         return 2
     mode = {'--write': 'write', '--compare': 'check'}.get(flags[0] if flags else '', 'verify')
     image = args[0]
     phone = Phone()
     try:
-        system_end = system_end_blocks()
-        image_blocks, image_sha = check_image(image, system_end)
+        board = phone_board(phone)
+        system_end = system_end_blocks(BOARD_DTS.replace('/popsicle/', f'/{board}/'))
+        image_blocks, image_sha = check_image(image, system_end, board)
+        if '--check-install' in flags:
+            if system_end != 2042368:
+                raise Refused('installer and board disagree on first data block')
+            say(f'{board}: checked System volume and both launchers')
+            return 0
         say('new system image: %s, %s, sha256 %s' % (image, gb(image_blocks * BS), image_sha[:16]))
         dsu = inspect(phone, system_end)
         plan = make_plan(dsu, image_blocks, system_end)

@@ -20,7 +20,7 @@
 /* each alone in a cache line: one core reads them with its caches off */
 static struct {
 	uint64_t entry, boot_args, probe_keys_pa, probe_slot_pa;
-} other_cpu_start __attribute__((aligned(64)));
+} other_cpu_start __attribute__((aligned(64), used));  /* also referenced directly by secondary_cpu_entry assembly */
 volatile uint64_t other_cpu_stage __attribute__((aligned(64)));  /* 1: that core has reached other_cpu_entry */
 volatile uint64_t other_cpu_done __attribute__((aligned(64)));   /* 1: the kernel is back (other_cpu_return_stub) */
 uint64_t psci_by_hvc __attribute__((aligned(64)));
@@ -33,7 +33,8 @@ uint64_t g_probe_keys_pa;   /* hakios: physical pac_std_keys, set while signing,
 void other_cpu_entry(void);
 void other_cpu_return_stub(void);
 void secondary_cpu_entry(void);
-/* hakios: what the first secondary core saw in secondary_cpu_entry (pacib fingerprints, IB key and
+extern const uint8_t secondary_cpu_entry_end[];
+/* hakios: what the first secondary core saw in secondary_cpu_entry (pacib fingerprints and
  * CPACR read-backs around a first FP instruction); written with the MMU off, read by the loader */
 volatile uint64_t secondary_probe[8] __attribute__((aligned(64)));
 
@@ -86,19 +87,17 @@ __asm__ (
         "  ldp x12, x13, [x11, #48]\n  msr APDBKeyLo_EL1, x12\n  msr APDBKeyHi_EL1, x13\n"
         "  ldp x12, x13, [x11, #64]\n  msr APGAKeyLo_EL1, x12\n  msr APGAKeyHi_EL1, x13\n"
         "  isb\n"
-        /* probe: fingerprint, IB key and CPACR; then a first FP instruction; again; then the keys once
+        /* probe: fingerprint and CPACR; then a first FP instruction; again; then the keys once
          * more and a last fingerprint (x14 = value, x15 = modifier, as the kernel's "first heartbeat") */
         "  adrp x16, secondary_probe\n"
         "  add  x16, x16, :lo12:secondary_probe\n"
         "  movz x14, #0x4000\n  movk x14, #0x0700, lsl #16\n  movk x14, #0xfff0, lsl #32\n  movk x14, #0xffff, lsl #48\n"
         "  movz x15, #0x1234\n"
         "  mov x17, x14\n  pacib x17, x15\n  str x17, [x16, #0]\n"
-        "  mrs x17, APIBKeyLo_EL1\n  str x17, [x16, #8]\n"
         "  mrs x17, cpacr_el1\n  str x17, [x16, #16]\n"
         "  .inst 0x9e6703e0\n"                  /* fmov d0, xzr: a first FP instruction */
         "  mrs x17, cpacr_el1\n  str x17, [x16, #24]\n"
         "  mov x17, x14\n  pacib x17, x15\n  str x17, [x16, #32]\n"
-        "  mrs x17, APIBKeyLo_EL1\n  str x17, [x16, #40]\n"
         "  ldp x12, x13, [x11, #0]\n   msr APIAKeyLo_EL1, x12\n  msr APIAKeyHi_EL1, x13\n"
         "  ldp x12, x13, [x11, #16]\n  msr APIBKeyLo_EL1, x12\n  msr APIBKeyHi_EL1, x13\n"
         "  ldp x12, x13, [x11, #32]\n  msr APDAKeyLo_EL1, x12\n  msr APDAKeyHi_EL1, x13\n"
@@ -124,6 +123,8 @@ __asm__ (
         "  mov x9, x20\n"
         "  mov x0, #0\n"
         "  br x9\n"
+        ".globl secondary_cpu_entry_end\n"
+        "secondary_cpu_entry_end:\n"
 );
 
 __asm__ (
@@ -433,9 +434,7 @@ compose_live_log(const struct kernel_live *live, uint64_t slide)
 		flush_dcache((uint64_t)(uintptr_t)secondary_probe, (uint64_t)(uintptr_t)secondary_probe + sizeof(secondary_probe));
 		if (!secondary_probe_said && secondary_probe[7] == 0x5ec0) {
 			secondary_probe_said = 1;
-			print("secondary probe: pacib %x ib %x cpacr %x | after fp: cpacr %x pacib %x ib %x | rewritten: pacib %x\n",
-			    secondary_probe[0], secondary_probe[1], secondary_probe[2], secondary_probe[3], secondary_probe[4],
-			    secondary_probe[5], secondary_probe[6]);
+			print("secondary probe: cpacr %x, after fp %x\n", secondary_probe[2], secondary_probe[3]);
 		}
 	}
 	compose_logs(NULL, 0);

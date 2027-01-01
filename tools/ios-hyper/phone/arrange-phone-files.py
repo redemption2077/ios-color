@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """arrange-phone-files.py PULLED OUT: what pull-phone.sh copied off the phone (a tree with the phone's own paths) laid out
 the way the build reads it. Reads PULLED only; writes only OUT. BOARD=NAME (environment): the phone, popsicle (the
-default) or pandora; BOARD below is that name.
+default), pandora or fairlady; BOARD below is that name.
 
   OUT/fw/              the small image's firmware (repository's firmware/BOARD/fw): Wi-Fi + its TME-L patch, the
                        Wi-Fi address, the GPU's, Bluetooth's patch files and its settings made for this port (bt-make-nvm.py)
@@ -15,11 +15,13 @@ default) or pandora; BOARD below is that name.
   OUT/audio/           the audio DSP's graphs for the kernel (drivers/board/sm8850_adsp_{graph,graph_rec,voice}.h) and
                        the call's voice calibration (voice-cal.bin: root26-darwin.sh VOICE_CAL)
 
-Everything here is Xiaomi's and Qualcomm's, and some of it is this phone's own (calibration, Wi-Fi address, modem file
+The output contains the OEM's and Qualcomm's files, and some of it is this phone's own (calibration, Wi-Fi address, modem file
 systems): it stays on this computer and is never part of the repository.
 """
 import hashlib
+import json
 import os
+from pathlib import Path
 import shutil
 import struct
 import subprocess
@@ -28,8 +30,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '../../..'))
 BOARD = os.environ.get('BOARD') or 'popsicle'
-if BOARD not in ('popsicle', 'pandora'):
-    sys.exit(f'arrange-phone-files: BOARD={BOARD}: popsicle or pandora')
+if BOARD not in ('popsicle', 'pandora', 'fairlady'):
+    sys.exit(f'arrange-phone-files: unsupported board {BOARD}')
 
 
 def check_device(root):
@@ -93,6 +95,84 @@ def copy(src, dst):
     os.chmod(dst, 0o644)
 
 
+def fairlady(p, out):
+    """C.25 keeps the DTB collection in vendor_boot. The running FDT
+    includes Android's reservations and is only a check, never boot input."""
+    helpers = Path(HERE).parent / 'fairlady'
+    sys.path.insert(0, str(helpers))
+    from dt import Tree, vendor_dtbs
+    pins = json.loads((helpers / 'c25.json').read_text())
+    if Path(p.need('device')).read_text().strip() != 'fairlady':
+        die('no fairlady device record')
+    src = Path(p.need('SOURCE.txt')).read_text().split()
+    if len(src) != 3 or src[:2] != ['PLZ110', 'PLZ110_11.C.25_1250_202612042338'] or src[2] not in ('_a', '_b'):
+        die('expected PLZ110 C.25 and one active slot')
+    parts = {}
+    for name in ('boot', 'vendor_boot', 'dtbo', 'uefi'):
+        f = parts[name] = Path(p.slot(name))
+        spec = pins['partitions'][name]
+        if f.stem != name + src[2] or f.stat().st_size != (5242880 if name == 'uefi' else spec['bytes']):
+            die(f'{f}: wrong slot or partition size')
+        with f.open('rb') as stream:
+            # OTA uefi.img ends at the last payload block. The LU has zero padding.
+            if hashlib.sha256(stream.read(spec['bytes'])).hexdigest() != spec['sha256'] or any(stream.read()):
+                die(f'{f}: does not match C.25')
+    out = Path(out)
+    for name, sha in pins['gpu'].items():
+        f = Path(p.need('vendor/firmware/' + name))
+        if hashlib.sha256(f.read_bytes()).hexdigest() != sha:
+            die(f'{f}: GPU firmware does not match C.25')
+        copy(f, out / 'fw' / name)
+    system = out / 'fw-system'
+    image = Path(p.path('vendor/firmware_mnt/image'))
+    for name in ('adsp.mdt', 'adsp_dtb.mdt', 'modem.mdt', 'modem_dtb.mdt', 'ipa_fws.mdt', 'fw_ipa_gsi_5.5_p.elf'):
+        p.need('vendor/firmware_mnt/image/' + name)
+    for f in image.rglob('*'):
+        if f.is_symlink() or not f.is_file():
+            continue
+        if f.parent == image and f.name.startswith(('modem.', 'modem_dtb.', 'adsp.', 'adsp_dtb.', 'ipa_fws.', 'fw_ipa_gsi_')):
+            copy(f, system / f.name)
+        elif f.parts[len(image.parts)] in ('modem_oem', 'modem_pr', 'kaanapali'):
+            copy(f, system / 'image' / f.relative_to(image))
+    for name in ('amss20.bin', 'phy_ucode20.elf', 'aux_ucode20.elf', 'qdss_trace_config_v2.cfg'):
+        copy(p.need('vendor/firmware_mnt/image/peach/' + name), system / name)
+    copy(p.need('vendor/firmware_mnt/image/tmel_peach_20.elf'), system / 'tmel_peach_20.elf')
+    for name in ('bdwlan.elf', 'regdb.bin'):
+        copy(p.need('odm/etc/wifi/peach/' + name), system / name)
+    live = p.need('sys/firmware/fdt')
+    running = Tree(Path(live).read_bytes())
+    if running.cells('/soc/qcom,kgsl-3d0@3d00000', 'qcom,chipid') != [0x44050a01]:
+        die('expected Adreno 840v2')
+    # Mu's SM8850 PlatformSecLib preserves the display domains while
+    # handing UFS to UFSDxe. Confirm both sides on the live device.
+    smmu = '/soc/apps-smmu@15000000'
+    owner = running.cells(smmu, 'phandle')
+    if len(owner) != 1 or running.cells(smmu, 'reg') != [0, 0x15000000, 0, 0x100000]:
+        die('unexpected PLZ110 APPS SMMU')
+    for path, stream, mask in (('qcom,smmu_sde_unsec_cb', 0x800, 2),
+                               ('qcom,smmu_sde_sec_cb', 0x801, 0),
+                               ('ufshc@1d84000', 0x60, 0)):
+        if running.cells('/soc/' + path, 'iommus') != owner + [stream, mask]:
+            die(f'PLZ110: unexpected SMMU stream for {path}')
+    cpu = [0, 0x100, 0x200, 0x300, 0x400, 0x500, 0x10000, 0x10100]
+    if any(running.cells('/cpus/cpu@%x' % c, 'reg') != [0, c] for c in cpu):
+        die('unexpected C.25 CPU topology')
+    d = out / 'uefi'
+    d.mkdir()
+    # C.25 25821 uses tree 8. ABL supplies the live fixups and overlay 4.
+    # The entire collection plus Mu would overlap the bundle at 8 MiB.
+    trees = vendor_dtbs(parts['vendor_boot'])
+    if len(trees) != 14:
+        die('unexpected C.25 vendor DTB set')
+    (d / 'fairlady.dtb').write_bytes(trees[8].data)
+    subprocess.run([sys.executable, '-I', os.path.join(HERE, 'uefi-extract.py'), parts['uefi'],
+                    d / 'Binaries/fairlady'], check=True)
+    copy(live, d / 'fairlady-live.dtb')
+    boot_footer(p, out)
+    copy(p.need('SOURCE.txt'), out / 'SOURCE.txt')
+    print(f'PLZ110 {src[2]}: C.25 DTBs, original UEFI drivers and Gen8 firmware')
+
+
 def main():
     if len(sys.argv) != 3:
         die('usage: arrange-phone-files.py PULLED OUT')
@@ -100,6 +180,8 @@ def main():
     check_device(p.root)
     if os.path.exists(out):
         die(f'{out} exists: give a new folder')
+    if BOARD == 'fairlady':
+        return fairlady(p, out)
     image = p.path('vendor/firmware_mnt/image')
     modem = p.path('vendor/modem_firmware/image')
     bt = p.path('vendor/bt_firmware/image')
@@ -225,6 +307,12 @@ def main():
 
     # --- the boot partition's verification block: at the offset its footer (the last 64 bytes, "AVBf") names
     # (the result keeps its name, boot_a-vbmeta.bin, for a phone whose HyperOS is in slot b too)
+    boot_footer(p, out)
+    print(f'arrange-phone-files: {out}: fw/ ({len(os.listdir(fw))} files), fw-system/, sensors.pack, '
+          f'uefi/Binaries/{BOARD}, uefi/{BOARD}.dtb, boot_a-vbmeta.bin')
+
+
+def boot_footer(p, out):
     path = p.slot('boot')
     name, boot = os.path.basename(path), open(path, 'rb').read()
     if boot[-64:-60] != b'AVBf':
@@ -233,8 +321,6 @@ def main():
     if boot[offset:offset + 4] != b'AVB0':
         die(f'{name}: no vbmeta where its footer says')
     open(os.path.join(out, 'boot_a-vbmeta.bin'), 'wb').write(boot[offset:offset + 4096])
-    print(f'arrange-phone-files: {out}: fw/ ({len(os.listdir(fw))} files), fw-system/, sensors.pack, '
-          f'uefi/Binaries/{BOARD}, uefi/{BOARD}.dtb, boot_a-vbmeta.bin')
 
 
 if __name__ == '__main__':

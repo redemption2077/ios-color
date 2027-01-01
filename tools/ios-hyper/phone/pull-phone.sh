@@ -1,6 +1,8 @@
 #!/bin/bash
-# tools/ios-hyper/phone/pull-phone.sh OUT: copy off YOUR phone (in HyperOS, USB debugging on, root through KernelSU /
-# Magisk granted to "Shell") what the build needs and cannot ship: the firmware of the modem, audio DSP, Wi-Fi/Bluetooth
+# tools/ios-hyper/phone/pull-phone.sh OUT
+# OnePlus 15T uses ColorOS C.25. Its read-only subset is listed below, in the fairlady branch.
+# Xiaomi phones use HyperOS. Copy from YOUR phone with USB debugging on and root through KernelSU /
+# Magisk granted to "Shell". The build needs the firmware of the modem, audio DSP, Wi-Fi/Bluetooth
 # chip and GPU, the sensor hub's files, the audio DSP's calibration database, the phone's own calibration and Wi-Fi address, the modem's file-system
 # partitions, the UEFI partition (its drivers), HyperOS' boot partition (its verification block) and the device tree.
 #
@@ -13,16 +15,52 @@ OUT=${1:?usage: pull-phone.sh OUT}
 command -v adb > /dev/null || { echo "pull-phone.sh: no adb (Android platform-tools)" >&2; exit 1; }
 # (tr -d '\r': Windows' adb.exe, used from WSL, ends its lines with CR LF)
 state=$(adb get-state 2>/dev/null | tr -d '\r' || true)
-[ "$state" = device ] || { echo "pull-phone.sh: no phone in HyperOS on adb (USB debugging on, this computer allowed?)" >&2; exit 1; }
+[ "$state" = device ] || { echo "pull-phone.sh: no Android phone on adb (USB debugging on, this computer allowed?)" >&2; exit 1; }
 DEVICE=$(adb shell getprop ro.product.device | tr -d '\r')
 case "$DEVICE" in
 popsicle|pandora) ;;     # Xiaomi 17 Pro Max, Xiaomi 17 Pro: the same SM8850 and the same places for everything below
-*) echo "pull-phone.sh: this is not a Xiaomi 17 Pro Max (popsicle) or 17 Pro (pandora): $DEVICE" >&2; exit 1 ;;
+OP64DDL1)
+	# ColorOS uses an internal product ID, not the bootloader's board name.
+	prop() { adb shell getprop "$1" | tr -d '\r'; }
+	[ "$(prop ro.product.model)" = PLZ110 ] && [ "$(prop ro.soc.model)" = SM8850 ] &&
+		[ "$(prop ro.build.version.ota)" = PLZ110_11.C.25_1250_202612042338 ] &&
+		[ "$(prop ro.boot.prjname):$(prop ro.boot.dtb_idx):$(prop ro.boot.dtbo_idx)" = 25821:8:4 ] ||
+		{ echo "pull-phone.sh: expected a PLZ110 C.25, DT 8/4" >&2; exit 1; }
+	DEVICE=fairlady
+	umask 077 ;;
+*) echo "pull-phone.sh: unsupported Android device: $DEVICE" >&2; exit 1 ;;
 esac
 su_() { adb exec-out su -c "$1"; }
 [ "$(su_ 'id -u' | tr -d '\r')" = 0 ] || { echo "pull-phone.sh: no root for the shell (grant \"Shell\" in KernelSU/Magisk)" >&2; exit 1; }
 mkdir -p "$OUT/partitions" "$OUT/sys/firmware"
 echo "$DEVICE" > "$OUT/device"     # (arrange-phone-files.py: the build's BOARD must be this phone)
+slot=$(adb shell getprop ro.boot.slot_suffix | tr -d '\r')
+case $slot in _a|_b) ;; *) echo "pull-phone.sh: unknown Android slot '$slot'" >&2; exit 1 ;; esac
+if [ "$DEVICE" = fairlady ]; then
+	# The C.25 GPU firmware (including ZAP) is entirely in vendor.
+	# No modem NV, credentials, private calibration or inactive slot is read.
+	mkdir -p "$OUT/vendor/firmware"
+	for f in gen80200_aqe.fw gen80200_gmu.bin gen80200_sqe.fw gen80200_zap.mbn; do
+		su_ "cat /vendor/firmware/$f" > "$OUT/vendor/firmware/$f"
+	done
+	# C.25's modem and ADSP segments share one FAT image. The ODM WLAN
+	# overlay and the Bluetooth firmware are distinct from Xiaomi's.
+	for d in vendor/firmware_mnt/image vendor/bt_firmware/image odm/etc/wifi/peach vendor/etc/sensors odm/etc/acdbdata; do
+		su_ "tar -cf - -C / $d" | tar -xf - -C "$OUT"
+	done
+	for part in boot vendor_boot dtbo uefi; do
+		src=/dev/block/by-name/$part$slot
+		dst=$OUT/partitions/$part$slot.img
+		su_ "cat $src" > "$dst"
+		[ "$(wc -c < "$dst")" -eq "$(su_ "blockdev --getsize64 $src" | tr -d '\r')" ] ||
+			{ echo "pull-phone.sh: short $part" >&2; exit 1; }
+	done
+	su_ 'cat /sys/firmware/fdt' > "$OUT/sys/firmware/fdt"
+	[ "$(prop ro.boot.slot_suffix)" = "$slot" ] || exit 1
+	printf '%s %s %s\n' PLZ110 "$(prop ro.build.version.ota)" "$slot" > "$OUT/SOURCE.txt"
+	echo "pull-phone.sh: PLZ110 C.25 $slot, firmware and live device tree in $OUT"
+	exit 0
+fi
 
 # folders, with the phone's paths (links kept as links: arrange-phone-files.py leaves them out)
 for d in /vendor/firmware_mnt/image /vendor/firmware /odm/firmware /vendor/bt_firmware/image /vendor/modem_firmware/image \
@@ -34,8 +72,6 @@ mkdir -p "$OUT/data/vendor/bluetooth"
 su_ 'cat /data/vendor/bluetooth/calibration.bin' > "$OUT/data/vendor/bluetooth/calibration.bin"
 
 # partitions (of the slot HyperOS runs from: the other one may be empty), each read whole
-slot=$(adb shell getprop ro.boot.slot_suffix | tr -d '\r')
-case $slot in _a|_b) ;; *) echo "pull-phone.sh: HyperOS does not say which slot it runs from ('$slot')" >&2; exit 1 ;; esac
 for part in uefi$slot boot$slot modemst1 modemst2 fsg fsc; do
 	echo "  partition $part"
 	su_ "cat /dev/block/by-name/$part" > "$OUT/partitions/$part.img"

@@ -3,6 +3,9 @@
 
 # A patch is bytes: what it carries is not to be touched (one has both kinds of line ending in it).
 *.patch -text
+# Unified diffs store an extra space before context lines, including empty ones.
+kernel/patches/*.patch whitespace=-blank-at-eol,-space-before-tab
+uefi/patches/*.patch whitespace=-blank-at-eol,-space-before-tab
 
 # Written by a tool (make docs), not by hand: collapsed in a review, not counted as a language.
 Documentation/boot-args.md linguist-generated

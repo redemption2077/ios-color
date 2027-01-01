@@ -12,6 +12,9 @@
  */
 #include "menu_images.h"
 #include "menu_art.h"
+#ifdef FAIRLADY_C25
+#include "coloros.h"
+#endif
 
 static int menu_bgr;            /* the framebuffer's byte order: 1 = blue first (GOP format 1), 0 = red first */
 
@@ -90,6 +93,10 @@ menu_screen_choice(int os, int act)
 	}
 	screen_quiet = 1;
 	menu_image_full(&img_select);
+#ifdef FAIRLADY_C25
+	menu_image_at(&img_coloros, (SCREEN.width - img_select.w) / 2 + 304,
+	    (SCREEN.height - img_select.h) / 2 + MENU_TOGGLE_Y_HYPEROS + 18);
+#endif
 	menu_screen_select(os, act);
 	return 1;
 }

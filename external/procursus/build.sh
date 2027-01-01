@@ -12,7 +12,15 @@
 set -euo pipefail
 # shellcheck source=../lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
-ext_need llvm ldid curl ar zstd xz
+ext_need ldid curl ar zstd xz
+if [ "$(uname -s)" = Darwin ]; then
+	name_tool=$(/usr/bin/xcrun --find install_name_tool)
+	otool=$(/usr/bin/xcrun --find otool)
+else
+	ext_need llvm
+	name_tool=$LLVM/llvm-install-name-tool
+	otool=$LLVM/llvm-otool
+fi
 REPO=https://apt.procurs.us
 POOL=pool/main/iphoneos-arm64-rootless/1800
 D=$EXT/procursus
@@ -42,7 +50,7 @@ openssl/libssl3_3.2.1_iphoneos-arm64.deb cea1b21c8f11c7bb7ca963dd115e837e8041298
 EOF
 L=$OBJ/arm64-bin/ldid
 "$LDID" -e "$L" > "$L.ent" 2>/dev/null || true
-"$LLVM/llvm-install-name-tool" -rpath /var/jb/usr/lib /hakios/lib "$L"
+"$name_tool" -rpath /var/jb/usr/lib /hakios/lib "$L"
 if [ -s "$L.ent" ]; then "$LDID" -S"$L.ent" "$L"; else "$LDID" -S "$L"; fi
 rm -f "$L.ent"
-echo "  ldid: rpath $("$LLVM/llvm-otool" -l "$L" | grep -A2 LC_RPATH | awk '/path/ {print $2}'), with libplist, libiosexec, libcrypto"
+echo "  ldid: rpath $("$otool" -l "$L" | grep -A2 LC_RPATH | awk '/path/ {print $2}'), with libplist, libiosexec, libcrypto"

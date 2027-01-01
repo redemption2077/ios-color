@@ -1,127 +1,48 @@
-# ios-hyper
+# ios-hyper · 一加 15T
 
-[English](README.md) · 中文
+[English](README.md) · 简体中文
 
-在**小米 17 Pro**（*PANDORA*）和**小米 17 Pro Max**（*POPSICLE*，均为第五代骁龙 8 至尊版）上运行 iOS 27，与澎湃OS（HyperOS）共存。开机时手机上的启动菜单
-让你选择进入哪一个：澎湃OS 保持原样，iOS 运行在它自己的一块存储空间里。
+让一加 15T（`fairlady`，国行 PLZ110）在保留 ColorOS 的同时运行 **iOS 27**。本仓库是 [melvincarroz/ios-hyper](https://github.com/melvincarroz/ios-hyper) 的 fork，在小米 17 Pro 和 17 Pro Max 之外增加第三款 SM8850 设备，共用上游的启动菜单、XNU 内核、图形栈和 APFS 构建工具。
 
-本项目基于 Apple 开源的 XNU 内核，加上在高通手机上运行 Darwin 所需的一切，以及许多其他开源项目：
-[NOTICE.md](NOTICE.md) 列出了所有项目及其作者。
+**一加 15T 已从机内存储启动到 iOS 桌面。** 实机可以打开「设置」、从底部上滑回桌面，也能通过启动菜单返回 ColorOS。安装完成后，从菜单启动 iOS 无需连接电脑或通过 USB 传输系统盘。
 
-**本仓库不包含任何 Apple、小米或高通的文件。** 所有内容都在你自己的电脑上，用你自己已有的文件构建：Apple 的 iOS
-固件（IPSW），以及你自己手机上的固件（由脚本从手机上复制下来）。
+[构建与恢复](Documentation/fairlady.zh.md) · [设备配置](arch/arm64/boot/dts/fairlady/) · [反馈问题](https://github.com/redemption2077/ios-hyper/issues/new?template=bug.yml)
 
-> 这是一个实验性的非官方项目，需要已解锁的 Bootloader 和 root 权限。你随时可以回到原来的澎湃OS（见指南），
-> 但风险需自行承担。
+## 适配进度
 
-> **已在澎湃OS 3（OS3.0.319.0）和澎湃OS 4（OS4.0.8.0、OS4.0.10.0）上测试。** 其他版本的表现可能不同。如果你无法在自己的手机上安装，
-> 请[提交 issue](https://github.com/melvincarroz/ios-hyper/issues/new?template=bug.yml)，
-> 写明你的澎湃OS 完整版本号（设置 > 我的设备）以及卡在哪一步：脚本报错（附上报错文字）、没有出现启动菜单、出现菜单但 iOS
-> 启动不了，或者直接回到了澎湃OS。
+实测机型为国行 **16 GB + 512 GB**，ColorOS 17.0.2.301 CN01（C.25），AA616 面板，Adreno 840 v2。iOS 用户态来自 iPhone12,1 的 24A437。
 
-> **警告（Apple 账户）：** 登录时使用的是虚构的设备信息，而不是真实 Apple 设备的信息，Apple 可能会因此锁定账户。设置好 App 解密后，
-> 从 App Store 下载时还可能自动把手机授权为你账户下的一台电脑，而每个账户最多只能授权五台。如果另外加入可选的签名服务
-> （`redwood_nacd`），它会向 Apple 自称是一台 Mac。请使用你能承受失去的 Apple 账户，风险自负。
+| 模块 | 当前状态 |
+| --- | --- |
+| 启动与存储 | A 槽 Mu UEFI 菜单，B 槽 ColorOS。八核、原生 UFS、128 GB Android DSU、APFS 系统卷和持久化 Data。 |
+| 图形 | Turnip、Metal 转译、GPU 合成、锁屏和 SpringBoard。当前配置请求 60 Hz，GPU 请求上限 422 MHz。 |
+| 输入 | S3910 多点触控、上滑回桌面、轻点唤醒、电源键和音量键。 |
+| 优先适配 | 控制中心亮度、120 Hz、息屏显示（AOD）、GPU 调频、振动和左侧快捷键。 |
+| 尚未接通 | Wi-Fi、蓝牙、电池真实读数。音频、蜂窝通信、相机和其他传感器仍需板级适配。 |
 
-## 从这里开始
+小米机型的功能状态和安装方式见[上游仓库](https://github.com/melvincarroz/ios-hyper)。
 
-**[分步指南](Documentation/ios-hyper-guide.md)**（目前只有英文版）：需要准备什么、如何构建、如何安装、如何撤销。
+## 构建
 
-**Windows 用户可以使用一键安装程序：** 下载本项目（**Code > Download ZIP**），解压后双击
-`tools\ios-hyper\windows\ios-hyper.cmd`。它会检查电脑和手机、从 Apple 下载 iOS、完成构建，并在每个会写入手机的步骤之前询问你。
-程序支持中文。
-该程序是新的：构建部分已在全新的 Ubuntu 上测试，写入手机的步骤尚未在真机上通过本程序测试，请先备份。
-
-简要步骤：
+需要 Apple Silicon Mac、Xcode、匹配的 IPSW，以及已解锁并取得 root 权限的 PLZ110。先按[构建指南](Documentation/fairlady.zh.md)准备环境。手机运行在 ColorOS B 槽时，从仓库根目录执行以下命令。
 
 ```sh
-tools/ios-hyper/phone/pull-phone.sh ~/ios-hyper-phone      # 复制你手机上的文件（手机在澎湃OS 中，只读）
-echo "IPSW=$HOME/iPhone12,1_27.0_24A437_Restore.ipsw" >  ios-hyper.conf
-echo "PHONE_PULL=$HOME/ios-hyper-phone"              >> ios-hyper.conf
-./ios-hyper-build.sh                                       # 其余的一切都会自动下载并构建
+export BOARD=fairlady
+export IPSW="$HOME/Downloads/iPhone12,1_27.0_24A437_Restore.ipsw"
+export PHONE_PULL="$PWD/build/ios-hyper/fairlady/coloros"
+bash tools/ios-hyper/phone/pull-phone.sh "$PHONE_PULL"  # 同一版本只需提取一次
+bash ios-hyper-build.sh
 ```
 
-## 可用功能
+产物位于 `build/ios-hyper/fairlady/out/`，包括 `boot_a-avb.img`、`system27.apfs` 和 `SHA256SUMS`。镜像含有来自本机固件和 IPSW 的内容，请仅在本地使用。
 
-以下每一项都已在开发者的手机（小米 17 Pro Max）上验证过。
+> [!WARNING]
+> 当前版本供开发者使用。安装会改写启动分区，操作失误可能导致手机无法启动。写入前先核对两槽固件、备份和恢复方法。15T 安装器仅接受已验证的 C.25 槽位组合，请勿照搬小米的安装步骤或跨槽复制固件。
+>
+> iOS 中保存的凭据和文件可能被持有设备的人读取。请勿使用个人主账号、支付应用或存放敏感数据。详见[安全说明](SECURITY.md)。
 
-**小米 17 Pro：** 新增支持，来自 liuran001 的 [pandora-ios](https://github.com/liuran001/pandora-ios)，该项目已在这款手机上运行。本仓库为它构建的版本尚未在
-17 Pro 真机上启动过，请先从内存启动 `test-boot.img`（见指南）。它的摄像头和扬声器目前关闭，蓝牙音频不受影响。
-[与 17 Pro Max 的区别](arch/arm64/boot/dts/pandora/README.md)。
+## 参与开发
 
-| 功能 | |
-|---|---|
-| 启动 | 开机时的启动菜单：澎湃OS、iOS、重启、关机；音量上下键移动，电源键确认。无需电脑：iOS 可以脱离数据线独立启动和运行。澎湃OS 保持原样 |
-| 安装 | iOS 系统以 Android DSU 镜像的形式存放在手机自身的存储中（64、128 或 256 GB，取自澎湃OS 的可用空间）：在澎湃OS 中安装（`gsi_tool`，需 root），无需重新分区，用 `gsi_tool wipe` 即可删除。iOS 的数据（App、照片、设置）在重启后保留 |
-| 显示 | 120 Hz；显示引擎直接读取 iOS 的画面，无需处理器复制；屏幕旋转。手机以 iPhone 18 Pro Max（iPhone19,3）的身份运行：灵动岛、屏幕圆角、状态栏布局 |
-| 亮度 | 控制中心和设置中的亮度滑块可调节屏幕的实际亮度 |
-| 光线传感器 | 根据手机的环境光传感器自动调节亮度 |
-| 触摸屏 | 多点触控 |
-| 音量键 / 电源键 | 音量加和音量减；电源键锁定和唤醒手机，并在启动菜单中确认选择 |
-| 振动 / 触感反馈 | 振动马达：振动和触感反馈 |
-| 手电筒 | 亮度可调；可从控制中心或锁定屏幕打开 |
-| 背屏 | 手机背面的第二块屏幕：正在播放（音乐）、计时器、时钟、充电；控制中心中的按钮（轻点：开/关，长按：亮度）；背屏上的触控手势。可将主屏幕镜像到背屏用于游戏，默认关闭（`rear_mirror=2`） |
-| 低电量模式 | iOS 的开关（设置 > 电池）会降低处理器和 GPU 的速度，并让两个最快的核心休息 |
-| 图形 | Adreno 840 通过 Mesa 的 Turnip（Vulkan）驱动：iOS 的界面和 App 使用 Metal 绘制；OpenGL ES 的 App 和游戏通过 Mesa 的 zink 运行 |
-| Wi-Fi | 手机的 WCN7880 通过 Linux 的 ath12k 驱动和 UniXNU 的 Peach 核心工作：Wi-Fi 芯片重置后会自动连接已保存的网络；优先使用 5 GHz（Wi-Fi 6，80 MHz） |
-| 蓝牙 | 配对；镜像；连接耳机和音箱播放音频 |
-| 通话 | VoLTE：呼入和呼出电话、接听、挂断、免提 |
-| 蜂窝网络 | 移动数据（5G/LTE）；通过“信息”收发短信；“设置”中的“蜂窝网络”和“个人热点” |
-| 声音 | 两个扬声器均可工作；麦克风可用 |
-| 相机 | 前置摄像头和三颗后置摄像头（广角、超广角和长焦，根据变焦倍数自动切换），使用本项目自己实现的 ISP（图像信号处理） |
-| 锁屏密码 | 锁定屏幕的密码 |
-| 面容 ID | 在“设置”中录入面容，并用前置摄像头解锁锁定屏幕 |
-| 传感器 | 屏幕旋转、距离感应（贴近耳朵时熄屏）、抬起唤醒、指南针、运动 |
-| GPS | 调制解调器的 GPS，接入 iOS 的定位服务，所有 App 均可使用 |
-| 视频 | 通过软件解码（FFmpeg）播放 H.264 和 HEVC 视频 |
-| 文件 | “文件” App，支持持久存储（“我的 iPhone”）和“最近删除” |
-| App | 已解密的 IPA 可直接安装：在主屏幕编辑模式（图标抖动时）中有安装选项 |
-| Siri | 用语音提问，Siri 会语音回答，还能打开 App、设置计时器和闹钟；采用 iOS 27 的新外观：屏幕边缘的光效和“设置”中的新 Siri 页面 |
-| App Store | Apple 官方的 App Store，直接在手机上使用：在 Apple 自己的页面登录，用你的 Apple 账户获取、安装和更新 App。已拥有的 App 会显示云朵按钮。首次下载时需要再登录一次；受保护的 App 使用你自己的解密密钥打开（见[指南](Documentation/appleid-setup-guide.md)） |
-| iCloud | 直接在手机上，通过 Apple 自己的登录页面登录你的 Apple 账户。同步（备忘录、照片）尚不可用 |
+从 [15T 移植说明](Documentation/fairlady.zh.md)和[贡献指南](CONTRIBUTING.md)开始。早期 USB 实验已归档，后续设备适配统一通过 [ios-hyper-build.sh](ios-hyper-build.sh) 的 `BOARD=fairlady` 入口进行。
 
-## 游戏
-
-iOS 游戏使用 Metal 或 OpenGL ES 绘制。在这台手机上，两者最终都通过 Mesa 的 Turnip（Vulkan）运行在 Adreno 840 上：
-Metal 经由 metal2vulkan，OpenGL ES 经由 zink。以下四款游戏都能以各自的默认帧率流畅运行。
-
-| **几何冲刺（Geometry Dash）** · OpenGL ES | **我的世界（Minecraft）** · OpenGL ES |
-|---|---|
-| <img src="Documentation/screenshots/games/geometry-dash.jpg" width="420" alt="几何冲刺"> | <img src="Documentation/screenshots/games/minecraft.jpg" width="420" alt="我的世界"> |
-
-| **原神（Genshin Impact）** · Metal | **使命召唤手游（Call of Duty: Mobile）** · Metal |
-|---|---|
-| <img src="Documentation/screenshots/games/genshin-impact.jpg" width="420" alt="原神"> | <img src="Documentation/screenshots/games/call-of-duty.jpg" width="420" alt="使命召唤手游"> |
-
-### 模拟器（JIT）
-
-模拟器需要运行自己生成的代码，iOS 只有在开启 JIT 时才允许。请为需要的 App 单独开启：
-
-1. 安装模拟器，然后打开“设置”>“Xiaomi”>“JIT”，为它打开开关。
-2. 关闭并重新打开模拟器。更改在下次打开该 App 时生效。
-
-在 Husk 中，还需关闭设置里的“Play without JIT”。打开它时，游戏会报错退出。Android 版 Geometry Dash 按此方法运行良好。尚未解决：在我们的手机上，Husk 自己的添加 APK 窗口没有出现。
-
-JIT 会降低该 App 的安全保护，请仅为你信任的 App 开启；带有反作弊的游戏请保持关闭。
-
-## 尚未支持
-
-- Apple 智能。Siri 已有其外观（`siri_look=0` 可关闭），但没有背后的功能。
-- iCloud 同步。
-- 计步器、NFC 读卡器。
-- CarPlay
-- 触控 ID
-- 双卡
-
-## 目录结构
-
-本仓库沿用 HakiOS 的目录树（[Documentation/hakios.md](Documentation/hakios.md) 有详细说明），以下是本移植新增的部分：
-
-| 路径 | 内容 |
-|---|---|
-| `ios-hyper-build.sh` | 唯一的构建命令 |
-| `tools/ios-hyper/` | 启动镜像工具（`mkbase.py`、`mkrecovery.py`、`mkavbfooter.py`）；`phone/`：在手机上或配合手机运行的脚本 |
-| `external/` | 外部项目的构建配方，每个项目都按固定版本下载并打上我们的补丁（[external/README.md](external/README.md)） |
-| `uefi/` | 手机的 UEFI：Project Silicium 的 Mu-Silicium，加上本移植的设备包和补丁 |
-| `arch/arm64/boot/dts/popsicle/` | 手机的设备包 |
-| `drivers/board/` | 手机的驱动（显示、GPU、触控、Wi-Fi、调制解调器、音频、相机、传感器） |
+感谢 [ios-hyper](https://github.com/melvincarroz/ios-hyper)、HakiOS、UniXNU 社区、Project Silicium 和一加内核开发者。代码来源及各部分许可证见 [NOTICE.md](NOTICE.md)。本仓库仅分发源码。

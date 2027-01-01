@@ -21,14 +21,20 @@ die() { echo "uefi/build.sh: $*" >&2; exit 1; }
 FETCH_ONLY=0
 # BOARD=pandora (Xiaomi 17 Pro): uefi/board-pkg.py makes its package from popsiclePkg (the default: popsicle)
 BOARD=${BOARD:-popsicle}
-case "$BOARD" in popsicle|pandora) ;; *) die "BOARD=$BOARD: popsicle or pandora";; esac
+case "$BOARD" in
+popsicle|pandora) OEM=Xiaomi ;;
+fairlady) OEM=OnePlus ;;
+*) die "unsupported BOARD=$BOARD" ;;
+esac
 if [ "${1:-}" = --fetch ]; then
 	FETCH_ONLY=1
 else
 	PHONE=${1:?usage: uefi/build.sh PHONE OUT.fd  |  uefi/build.sh --fetch}
 	OUT=${2:?usage: uefi/build.sh PHONE OUT.fd}
 fi
-for t in git python3 clang aarch64-linux-gnu-objcopy make; do command -v $t > /dev/null || die "no $t (sudo apt install git python3-venv clang lld binutils-aarch64-linux-gnu make)"; done
+darwin=0
+if [ "$BOARD" = fairlady ] && [ "$(uname -s)" = Darwin ]; then darwin=1; fi
+for t in git python3 clang make; do command -v $t > /dev/null || die "no $t (sudo apt install git python3-venv clang lld binutils-aarch64-linux-gnu make)"; done
 [ $FETCH_ONLY = 1 ] || { [ -d "$PHONE/uefi/Binaries/$BOARD/QcomPkg" ] && [ -f "$PHONE/uefi/$BOARD.dtb" ]; } ||
 	die "no $PHONE/uefi/{Binaries/$BOARD,$BOARD.dtb}: tools/ios-hyper/phone/arrange-phone-files.py (BOARD=$BOARD) makes them"
 if [ -z "${MU:-}" ]; then
@@ -38,6 +44,15 @@ PIN=$(awk '$1 == "Mu-Silicium" {print $3}' "$HERE/BASE.txt")
 [ -n "$PIN" ] || die "no Mu-Silicium commit in uefi/BASE.txt"
 
 # --- Mu-Silicium at its commit, with the submodules it records, patched once (a stamp beside the tree)
+if [ "$darwin" = 1 ]; then
+	export MU BOARD
+	EDK_PY=$HERE/../.tools/edk/bin/python3
+	if [ "$FETCH_ONLY" = 1 ] || [ ! -x "$MU/host-bin/lld-link" ] ||
+		! cmp -s "$HERE/patches/mu-silicium.patch" "$MU/.ios-hyper-patch" ||
+		! cmp -s "$HERE/patches/mu-basecore.patch" "$MU/Mu_Basecore/.ios-hyper-patch"; then
+		"$EDK_PY" "$HERE/mu-darwin.py" --fetch
+	fi
+else
 STAMP=$MU.patched
 SUM=$( { echo "$PIN"; sha256sum "$HERE"/patches/*.patch; } | sha256sum | cut -c1-16)
 if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$SUM" ]; then
@@ -59,12 +74,13 @@ if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$SUM" ]; then
 	git -C "$MU/Mu_Basecore" apply "$HERE/patches/mu-basecore.patch" || die "mu-basecore.patch does not apply"
 	echo "$SUM" > "$STAMP"
 fi
+fi
 [ $FETCH_ONLY = 0 ] || { echo "  Mu-Silicium: $MU (at $PIN, patched)"; exit 0; }
 
 # --- this port's package, the phone's drivers and device tree, Silicium's UFS driver
-PKG=$MU/Platforms/Xiaomi/${BOARD}Pkg
+PKG=$MU/Platforms/$OEM/${BOARD}Pkg
 rm -rf "$PKG" "$MU/Binaries/$BOARD"
-mkdir -p "$MU/Platforms/Xiaomi"
+mkdir -p "$MU/Platforms/$OEM"
 python3 "$HERE/board-pkg.py" "$BOARD" "$PKG" || die "no package for $BOARD (uefi/board-pkg.py)"
 cp -r "$PHONE/uefi/Binaries/$BOARD" "$MU/Binaries/$BOARD"
 # (pandora) the same FD place and boot image as popsicle's: Silicium's build_uefi.py -d BOARD reads Configs/BOARD.toml
@@ -72,7 +88,20 @@ cp -r "$PHONE/uefi/Binaries/$BOARD" "$MU/Binaries/$BOARD"
 UFS=$MU/Binaries/infiniti/QcomPkg/Drivers/UFSDxe/UFSDxe.patched.efi
 [ "$(sha1sum < "$UFS" | cut -c1-40)" = 2ce588293a38ec1cd365234b74dd0b2566c94b71 ] || die "$UFS is not the UFS driver this phone needs"
 cp "$UFS" "$PKG/Binaries/UFSDxe/UFSDxe.efi"
-cp "$PHONE/uefi/$BOARD.dtb" "$PKG/FdtBlob/$BOARD.dtb"
+if [ "$BOARD" = fairlady ]; then
+	cp "$PHONE/uefi/fairlady-live.dtb" "$PKG/FdtBlob/fairlady.dtb"
+else
+	cp "$PHONE/uefi/$BOARD.dtb" "$PKG/FdtBlob/$BOARD.dtb"
+fi
+if [ "$darwin" = 1 ]; then
+	case ${UEFI_DIAG:-} in
+		"") ;;
+		log)
+			grep -q 'SerialPortLib|fairladyPkg/Library/FrameBufferSerialPortLib' "$PKG/$BOARD.dsc" || die "missing firmware console" ;;
+		*) die "UEFI_DIAG: only log is supported on PLZ110" ;;
+	esac
+	exec "$EDK_PY" "$HERE/mu-darwin.py" "$OUT"
+fi
 
 # --- diagnosis only (never for a phone's everyday image), when the screen stays black before the boot menu:
 #   UEFI_DIAG=sec  the very first UEFI code paints the screen white, waits 10 s and restarts the phone (SiliciumPkg's
@@ -119,7 +148,7 @@ if [ ! -d "$NASM_DIR/mu_nasm" ]; then
 fi
 # (the tools stuart fetches -- BaseTools, nasm, the crypto binaries -- are brought up to date first: they remember the
 # folder they were fetched into, and a moved tree refuses them otherwise)
-(cd "$MU" && CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu- "$MU/.venv/bin/python3" "Platforms/Xiaomi/${BOARD}Pkg/DeviceBuild.py" \
+(cd "$MU" && CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu- "$MU/.venv/bin/python3" "Platforms/$OEM/${BOARD}Pkg/DeviceBuild.py" \
 	--update -t DEBUG > "$MU/update-$BOARD.log" 2>&1) || { tail -25 "$MU/update-$BOARD.log"; die "stuart update failed ($MU/update-$BOARD.log)"; }
 (cd "$MU" && CLANGPDB_AARCH64_PREFIX=aarch64-linux-gnu- "$MU/.venv/bin/python3" build_uefi.py -d "$BOARD" -r DEBUG \
 	> "$MU/build-$BOARD.log" 2>&1) || { tail -25 "$MU/build-$BOARD.log"; die "the UEFI build failed ($MU/build-$BOARD.log)"; }

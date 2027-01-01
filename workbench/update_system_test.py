@@ -344,11 +344,15 @@ class DsuPhone(FakePhone):
         return copy
 
 
-def mkimage(path, seed, size, volume='System', launchers=('launchd', 'launchd.darwin')):
+def mkimage(path, seed, size, volume='System', launchers=('launchd', 'launchd.darwin'), fairlady=False):
     tree = Path(str(path) + '.tree')
     (tree / 'sbin').mkdir(parents=True)
     for name in launchers:
         (tree / 'sbin' / name).write_bytes(b'#' + name.encode())
+    if fairlady:
+        marker = tree / 'usr/share/ios-hyper/fairlady'
+        marker.parent.mkdir(parents=True)
+        marker.write_text('PLZ110 24A437 arm64e\n')
     (tree / 'payload').write_bytes(random.Random(seed).randbytes(size))
     subprocess.run([sys.executable, str(MKAPFS), '-o', str(path), '%s=%s' % (volume, tree)], check=True, stdout=subprocess.DEVNULL)
     shutil.rmtree(tree)
@@ -508,6 +512,33 @@ class Parts(unittest.TestCase):
 # ---- the whole tool, on the phone of files ------------------------------------------------------------------------------
 
 class Update(Base):
+    def test_fairlady_named_dsu(self):
+        p = self.phone()
+        new = mkimage(self.tmp / 'fairlady.apfs', 5, 3000000, fairlady=True)
+        self.refused(p, new, 'wrong system image', '--write')
+        p.prop('ro.product.device', 'OP64DDL1')
+        p.prop('ro.product.model', 'PLZ110')
+        p.prop('ro.boot.prjname', '25821')
+        p.prop('ro.boot.slot_suffix', '_b')
+        p.prop('ro.build.version.ota', 'PLZ110_11.C.25_1250_202612042338')
+        self.refused(p, self.img['new'], 'wrong system image', '--write')
+        self.refused(p, new, 'not the ios-hyper DSU', '--write')
+        meta = p.root / 'metadata/gsi/dsu'
+        (meta / 'dsu').rename(meta / 'ioshyper')
+        gsi = p.root / 'data/gsi/dsu'
+        (gsi / 'ioshyper').mkdir()
+        for f in gsi.glob('*.img*'):
+            f.rename(gsi / 'ioshyper' / f.name)
+        rc, out = self.tool(p, new, '--write')
+        self.assertEqual(rc, 0, out)
+        blocks = new.stat().st_size // BS
+        self.assertEqual(p.read_dsu(0, blocks), new.read_bytes())
+        self.assertTrue(changed_blocks(self.before, p.userdata) <= {dev_block(p.layout, b) for b in range(blocks)})
+        for block, data in p.ios_data.items():
+            self.assertEqual(p.read_dsu(block, 1), data)
+        rc, out = self.tool(p, new, '--compare')
+        self.assertEqual(rc, 0, out)
+
     def test_dry_run_writes_nothing(self):
         p = self.phone()
         rc, out = self.tool(p, self.img['new'])
@@ -578,7 +609,7 @@ class Update(Base):
         p = self.phone()
         meta = p.root / 'metadata/gsi/dsu'
         steps = [
-            (lambda: p.prop('ro.product.device', 'zeus'), lambda: p.prop('ro.product.device', 'popsicle'), 'not a Xiaomi 17 Pro Max'),
+            (lambda: p.prop('ro.product.device', 'zeus'), lambda: p.prop('ro.product.device', 'popsicle'), 'unsupported Android device'),
             (lambda: p.prop('ro.gsid.image_running', '1'), lambda: p.prop('ro.gsid.image_running', '0'), 'running from its DSU'),
             (lambda: p.set_state(gsi='normal'), lambda: p.set_state(gsi='installed'), 'has no DSU'),
             (lambda: (p.root / 'dev/block/mapper').mkdir() or (p.root / 'dev/block/mapper/system_gsi').write_text(''),

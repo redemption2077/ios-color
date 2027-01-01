@@ -37,7 +37,11 @@ console_banner(void)
 	console_attribute(EFI_TEXT_ATTRIBUTE(EFI_TEXT_LIGHTCYAN, EFI_TEXT_BLACK));
 	print("+--------------------------------------------------+\n");
 	console_attribute(EFI_TEXT_ATTRIBUTE(EFI_TEXT_LIGHTGRAY, EFI_TEXT_BLACK));
+#ifdef FAIRLADY_C25
+	print("  Open XNU boot environment  /  OnePlus 15T\n\n");
+#else
 	print("  Open XNU boot environment  /  POCO X5 Pro\n\n");
+#endif
 }
 
 static void
@@ -48,7 +52,7 @@ put_char(char c)
 	if (log_len < sizeof(log_buf) - 1) {
 		log_buf[log_len++] = c;
 	}
-	if (ST->con_out != NULL && !screen_quiet) {
+	if (ST->con_out != NULL && ST->con_out->output_string && !screen_quiet) {
 		if (c == '\n') {
 			w[0] = '\r', w[1] = '\n';
 		} else {

@@ -227,7 +227,8 @@ struct hakios_board {
 
 	/* the keys on the PMICs (board: buttons { }); a peripheral is slave << 8 | the high byte of its registers */
 	struct {
-		uint16_t pon;                   /* the power-on block: power, and volume down on its RESIN_N */
+		uint16_t pon;                   /* power and the volume key not on a GPIO */
+		uint16_t volume_down;           /* volume down on PMIC GPIO -> RESIN_N is volume up */
 		uint16_t volume_up;             /* the GPIO volume up pulls low */
 		uint16_t volume_up_tlmm;        /* ... or, instead, this pin of the SoC (TLMM), low while pressed; 0: none */
 		const char *pon_name, *volume_up_name;  /* for the log: "GPIO6 of the PM8350" */
@@ -417,6 +418,8 @@ struct hakios_board {
 	struct {
 		uint32_t tsens[HAKIOS_TSENS_MAX];       /* the TSENS controllers' readings, 0: none */
 		uint32_t floor_mhz[HAKIOS_CPU_GROUPS];  /* the slowest each group of cores is held back to */
+		uint8_t sensor_counts[HAKIOS_TSENS_MAX]; /* 0 keeps the legacy 16-slot scan */
+		uint8_t observe_only;                    /* no frequency or scheduler changes */
 	} thermal;
 };
 
@@ -424,6 +427,7 @@ struct hakios_board {
 const struct hakios_board *hakios_board(void);
 /* the Wi-Fi radio's board data in fw/ as the phone's Android picks it: bd_p2.elf (popsicle), bd_q200.elf (pandora) */
 const char *hakios_peach_board_file(void);
+bool hakios_plz_peach_address(uint8_t out[6]);
 /* the board is NAME ("pandora", "popsicle"): /chosen/darwin-board */
 bool hakios_board_named(const char *name);
 /* pandora's battery is told by the charger's processor (soccp_battery.c): vbat.c's guess gives way */

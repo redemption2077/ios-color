@@ -43,7 +43,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 I = os.environ.get('IOS') or os.environ.get('DARWIN_FW') or os.path.join(os.path.dirname(REPO), 'ios27')  # the unpacked IPSW
 ROOT = I + '/rootfs'
-CACHE = I + '/dyld-strip'
+NATIVE = os.environ.get('NATIVE_ARM64E') == '1'
+FAIRLADY = NATIVE and os.environ.get('BOARD') == 'fairlady'
+CACHE = I + ('/dyld' if NATIVE else '/dyld-strip')
 OBJ = os.environ.get('OBJ') or I + '/obj'           # what darwin/userland/root26-darwin.sh built: stage0
 APFS = REPO + '/tools/apfs/mkapfs.py'
 PACSTRIP = os.environ.get('PACSTRIP') or REPO + '/arch/arm64/tools/pacstrip'    # (darwin/userland/env.sh builds it)
@@ -73,6 +75,10 @@ MIN_FILES = ['usr/lib/dyld', 'sbin/launchd', 'bin/ps', 'bin/df', 'usr/bin/uname'
 # (popsicle, 2026-11-23) the apps of Apple's default layout are kept (Maps, Music, Podcasts, Books, News, TV, Fitness,
 # Journal, Games, Watch, Translate, Freeform): the loader takes an image in pieces, so 4 GiB no longer bounds it
 PRUNED_APPS = ('Setup', 'SOSBuddy', 'Diagnostics', 'DiagnosticsService', 'ContinuityCaptureShieldUI')
+# Follow the normal ios-hyper prune policy by default. If mkjobs.py is
+# explicitly asked to keep purplebuddy, include its complete UI resources.
+KEEP_SETUP = FAIRLADY and 'purplebuddy' in os.environ.get('ALLOW', '').split()
+SETUP_FILES = ('Applications/Setup.app/', 'System/Library/PrivateFrameworks/SetupAssistant')
 # What cannot work on this phone and is big (Darwin 27's image is 4.59 GB with the rules above, over the
 # 4 GiB - 1 that fastboot can send in one download): the RAW camera's neural networks, Metal portrait
 # filters, the A13 camera ISP's firmware, DriverKit
@@ -119,6 +125,8 @@ METAL = False
 
 
 def pruned(rel):
+    if KEEP_SETUP and rel.startswith(SETUP_FILES):
+        return False
     if rel.startswith('Applications/'):
         app = rel.split('/')[1]
         return app.endswith('PosterApp.app') or app[:-len('.app')] in PRUNED_APPS
@@ -242,7 +250,7 @@ def selection(minimal):
                 rel = 'Applications/' + rel[len(rules.STAGED_APPS):]
             elif rel.startswith('private/var/'):
                 continue
-            if rules.wanted_file(rel, os.path.getsize(full)) or rel in kept_files or \
+            if (KEEP_SETUP and rel.startswith(SETUP_FILES)) or rules.wanted_file(rel, os.path.getsize(full)) or rel in kept_files or \
                     (METAL and rel.endswith('.metallib') and not rel.startswith(METAL_LEFT_OUT)):
                 chosen.append((rel, full))
     for sub, prefix, skip in (('os', 'System/Cryptexes/OS/', ('System/Library/Caches/com.apple.dyld/', 'System/DriverKit/')),
@@ -322,9 +330,9 @@ def place(item):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
     if os.path.lexists(dst):
         os.remove(dst)
-    if PRUNE and rel.endswith('.loctable') and trim_loctable(src, dst):
+    if PRUNE and rel.endswith('.loctable') and not (KEEP_SETUP and rel.startswith(SETUP_FILES)) and trim_loctable(src, dst):
         return 0
-    if is_arm64e_macho(src):
+    if not NATIVE and is_arm64e_macho(src):
         r = subprocess.run([PACSTRIP, 'macho', src, dst], capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError(f'pacstrip {rel}: {r.stderr.strip()}')
@@ -539,7 +547,9 @@ def main():
     if os.environ.get('WALLPAPER', 'personal') != 'personal':
         wallpaper_identifier(os.environ['WALLPAPER'])               # (a wrong name stops the build here, not after it)
     sel().kept_languages()                                          # (and so does a wrong LANGUAGES)
-    if not os.access(PACSTRIP, os.X_OK):                            # (and so does a missing pacstrip)
+    if NATIVE and not os.path.isfile(os.path.join(CACHE, 'dyld_shared_cache_arm64e')):
+        sys.exit(f'mkimage26: missing native arm64e cache in {CACHE}')
+    if not NATIVE and not os.access(PACSTRIP, os.X_OK):
         sys.exit(f'mkimage26: no pacstrip at {PACSTRIP} (darwin/userland/env.sh builds it; or PACSTRIP=FILE)')
     if os.path.exists(WORK):
         shutil.rmtree(WORK)
@@ -689,8 +699,26 @@ def main():
     for name in sorted(os.listdir(CACHE)):
         if name.endswith(('.symbols', '.atlas')):
             continue
-        os.link(os.path.join(CACHE, name), os.path.join(WORK, CACHE_DIR, name))
+        src, dst = os.path.join(CACHE, name), os.path.join(WORK, CACHE_DIR, name)
+        try:
+            os.link(src, dst)
+        except OSError:
+            # On macOS a directly mounted Cryptex is a separate, read-only volume.
+            shutil.copyfile(src, dst)
+            shutil.copymode(src, dst)
     system_extra()
+    if FAIRLADY:
+        if KEEP_SETUP and not minimal:
+            for required in ('Applications/Setup.app/Setup', 'Applications/Setup.app/Info.plist',
+                             'System/Library/PrivateFrameworks/SetupAssistant.framework/budd',
+                             'System/Library/LaunchDaemons/com.apple.purplebuddy.budd.plist'):
+                if not os.path.isfile(os.path.join(WORK, required)):
+                    sys.exit(f'mkimage26: PLZ110 first boot requires {required}')
+        # The native dyld cache and injected arm64e libraries must travel together.
+        marker = os.path.join(WORK, 'usr/share/ios-hyper/fairlady')
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        with open(marker, 'x') as f:
+            f.write('PLZ110 24A437 arm64e\n')
     print(f'mkimage26: {len(chosen)} files ({stripped} arm64e Mach-Os rewritten by pacstrip), {lprojs} empty .lproj directories '
           f'(languages: {" ".join(sorted(sel().kept_languages() or ["all"]))}), cache from {CACHE}')
     plain_args = []

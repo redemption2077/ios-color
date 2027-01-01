@@ -47,7 +47,8 @@ fi
 # checked with the files below, each as a file of its own in a directory that goes away
 heredocs=$(mktemp -d)
 trap 'rm -rf "$heredocs"' EXIT
-mapfile -t shell_scripts < <(tools/files.py --others '*.sh' bench)
+shell_scripts=()
+while IFS= read -r path; do shell_scripts+=("$path"); done < <(tools/files.py --others '*.sh' bench)
 tools/heredoc-python.py --flakes "$heredocs" "${shell_scripts[@]}" || failed=1
 # pyflakes' checks (names undefined, imported or assigned and never used), by ruff or pyflakes where there is one
 if command -v ruff > /dev/null; then

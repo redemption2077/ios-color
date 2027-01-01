@@ -58,30 +58,13 @@ not right):
 
 ## Where packages are kept
 
-This branch describes no phone. It has the emulator's package (`arch/arm64/boot/dts/qemu-virt`) and the templates.
-Phones are packages on the repository's
-[`devices` branch](https://github.com/oosexgang/xnu-kernel-qcom/tree/devices): one directory each, with
-nothing of the code. They change at their own pace, and a phone can be added there without touching
-the kernel.
+This ios-hyper fork includes [popsicle](popsicle/), [pandora](pandora/) and [fairlady](fairlady/)
+on main alongside the [QEMU board](qemu-virt/) and the templates.
+Each shipped package contains the board data and the corresponding SoC description.
+Keep real Android firmware and extracted device trees outside these directories.
 
-```sh
-tools/device.py available               # the packages the devices branch has
-tools/device.py add renoir              # bring one into this checkout: arch/arm64/boot/dts/renoir
-tools/device.py list                    # what is here, and where each is from
-tools/device.py remove renoir           # take it out again
-tools/device.py add mido --from ../my-packages      # from a directory, or another branch or commit
-tools/device.py export mido ../hakios-devices       # a package made here, to a checkout of the devices branch
-```
-
-A package that was brought in lies in `arch/arm64/boot/dts/NAME/`, which git ignores here: it is changed where it
-is kept, not in a checkout of the code. Packages are also found in any directory named by
-`tools/boards.py --devices DIR` or the environment variable `HAKIOS_DEVICES` (written as `PATH` is),
-so a checkout of the `devices` branch beside this one works without copying anything:
-
-```sh
-git worktree add ../hakios-devices devices
-export HAKIOS_DEVICES=$PWD/../hakios-devices
-```
+For another device, supply local packages through `HAKIOS_DEVICES`, `tools/boards.py --devices DIR`
+or `tools/device.py add NAME --from DIR`. Extra packages are ignored by Git by default.
 
 ## What is made of them
 

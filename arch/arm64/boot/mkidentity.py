@@ -101,6 +101,19 @@ def unwrap(raw):
     import ctypes.util
     import os
     path = os.environ.get('LZFSE_LIB') or ctypes.util.find_library('lzfse')
+    if not path and sys.platform == 'darwin':
+        # Xcode ships the system Compression framework. COMPRESSION_LZFSE
+        # takes the same buffers and one extra algorithm identifier.
+        lib = ctypes.CDLL(ctypes.util.find_library('compression'))
+        decode = lib.compression_decode_buffer
+        decode.restype = ctypes.c_size_t
+        decode.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p, ctypes.c_size_t,
+                           ctypes.c_void_p, ctypes.c_uint32]
+        out = ctypes.create_string_buffer(16 << 20)
+        n = decode(out, len(out), payload, len(payload), None, 0x801)
+        if not 0 < n < len(out):
+            sys.exit('mkidentity.py: invalid LZFSE data')
+        return out.raw[:n]
     if not path:
         sys.exit('mkidentity.py: the payload is LZFSE and there is no LZFSE library (liblzfse1, or LZFSE_LIB=PATH)')
     lib = ctypes.CDLL(path)

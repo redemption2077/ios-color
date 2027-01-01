@@ -141,7 +141,7 @@ cp "$OBJ/record_test" "$T/bin/record_test"
 cp "$OBJ/mg_extra" "$T/bin/mg_extra"
 cp "$OBJ/jbsetup" "$T/bin/jbsetup"
 cp "$OBJ/installerd" "$T/bin/installerd"
-cp "$OBJ/reard" "$T/bin/reard"
+[ "$BOARD" = fairlady ] || cp "$OBJ/reard" "$T/bin/reard"
 cp "$OBJ/locsim" "$T/bin/locsim"
 cp "$OBJ/faceunlockd" "$T/bin/faceunlockd"
 cp "$OBJ/bluetool" "$T/bin/bluetool"
@@ -194,12 +194,16 @@ while [ $tries -lt 5 ]; do
 done
 ANISH
 chmod 755 "$T/bin/anisetted-keepalive.sh"
-mkdir -p "$T/lib/RearDisplayModule.bundle"
-cp "$OBJ/RearDisplayModule" "$T/lib/RearDisplayModule.bundle/RearDisplayModule"
-python3 -c "import plistlib,sys; plistlib.dump({'CFBundleIdentifier':'com.ioshyper.controlcenter.rear','CFBundleName':'RearDisplayModule','CFBundleDisplayName':'Rear Display','CFBundleExecutable':'RearDisplayModule','CFBundlePackageType':'BNDL','CFBundleInfoDictionaryVersion':'6.0','CFBundleShortVersionString':'1.0','CFBundleVersion':'1','CFBundleSupportedPlatforms':['iPhoneOS'],'MinimumOSVersion':'16.0','NSPrincipalClass':'HKRearModule','UIDeviceFamily':[1]}, open(sys.argv[1],'wb'), fmt=plistlib.FMT_BINARY)" "$T/lib/RearDisplayModule.bundle/Info.plist"
+if [ "$BOARD" != fairlady ]; then
+	mkdir -p "$T/lib/RearDisplayModule.bundle"
+	cp "$OBJ/RearDisplayModule" "$T/lib/RearDisplayModule.bundle/RearDisplayModule"
+	python3 -c "import plistlib,sys; plistlib.dump({'CFBundleIdentifier':'com.ioshyper.controlcenter.rear','CFBundleName':'RearDisplayModule','CFBundleDisplayName':'Rear Display','CFBundleExecutable':'RearDisplayModule','CFBundlePackageType':'BNDL','CFBundleInfoDictionaryVersion':'6.0','CFBundleShortVersionString':'1.0','CFBundleVersion':'1','CFBundleSupportedPlatforms':['iPhoneOS'],'MinimumOSVersion':'16.0','NSPrincipalClass':'HKRearModule','UIDeviceFamily':[1]}, open(sys.argv[1],'wb'), fmt=plistlib.FMT_BINARY)" "$T/lib/RearDisplayModule.bundle/Info.plist"
+fi
+os_label=HyperOS
+if [ "$BOARD" = fairlady ]; then os_label=ColorOS; fi
 mkdir -p "$T/lib/ControlCenter/Bundles/HyperOSModule.bundle"
 cp "$OBJ/HyperOSModule" "$T/lib/ControlCenter/Bundles/HyperOSModule.bundle/HyperOSModule"
-python3 -c "import plistlib,sys; plistlib.dump({'CFBundleIdentifier':'com.ioshyper.controlcenter.hyperos','CFBundleName':'HyperOSModule','CFBundleDisplayName':'HyperOS','CFBundleExecutable':'HyperOSModule','CFBundlePackageType':'BNDL','CFBundleInfoDictionaryVersion':'6.0','CFBundleShortVersionString':'1.0','CFBundleVersion':'1','CFBundleSupportedPlatforms':['iPhoneOS'],'MinimumOSVersion':'16.0','NSPrincipalClass':'HKHyperOSModule','UIDeviceFamily':[1]}, open(sys.argv[1],'wb'), fmt=plistlib.FMT_BINARY)" "$T/lib/ControlCenter/Bundles/HyperOSModule.bundle/Info.plist"
+python3 -c "import plistlib,sys; plistlib.dump({'CFBundleIdentifier':'com.ioshyper.controlcenter.hyperos','CFBundleName':'HyperOSModule','CFBundleDisplayName':sys.argv[2],'CFBundleExecutable':'HyperOSModule','CFBundlePackageType':'BNDL','CFBundleInfoDictionaryVersion':'6.0','CFBundleShortVersionString':'1.0','CFBundleVersion':'1','CFBundleSupportedPlatforms':['iPhoneOS'],'MinimumOSVersion':'16.0','NSPrincipalClass':'HKHyperOSModule','UIDeviceFamily':[1]}, open(sys.argv[1],'wb'), fmt=plistlib.FMT_BINARY)" "$T/lib/ControlCenter/Bundles/HyperOSModule.bundle/Info.plist" "$os_label"
 # the SSH server and its shell, when darwin/userland/ssh.sh has built them (rc.jobs.ssh starts the server); the keys of
 # this machine's ../ssh/ with them, unless SHARE=1 (an image for somebody else: no host key of ours in it). dropbear
 # refuses keys whose file or directory anyone but their owner may write: 600 and 700
@@ -322,14 +326,15 @@ CONF
 # the phone's own firmware, where it was taken from that phone (firmware/BOARD/fw/: the GPU's, the Wi-Fi
 # DSP's, the network to join), uncompressed in the image: the drivers read it where it lies in memory
 PLAIN=()
-if [ -n "$BOARD" ] && [ -d "$IOS_REPO/firmware/$BOARD/fw" ]; then
-	cp -r "$IOS_REPO/firmware/$BOARD/fw" "$T/fw"
+FW_DIR=${FW_DIR:-$IOS_REPO/firmware/$BOARD/fw}
+if [ -n "$BOARD" ] && [ -d "$FW_DIR" ]; then
+	cp -R "$FW_DIR" "$T/fw"
 	# the network the radio is to join (its name, then its passphrase) is a secret, as userland/userland/build.sh
 	# treats it: left out with SHARE=1, and otherwise readable by its owner alone
 	rm -f "$T/fw/network"
-	if [ -f "$IOS_REPO/firmware/$BOARD/fw/network" ]; then
+	if [ -f "$FW_DIR/network" ]; then
 		if [ -z "${SHARE:-}" ]; then
-			install -m 0600 "$IOS_REPO/firmware/$BOARD/fw/network" "$T/fw/network"
+			install -m 0600 "$FW_DIR/network" "$T/fw/network"
 		else
 			echo "  SHARE=1: fw/network left out"
 		fi
@@ -371,6 +376,14 @@ fi
 # loader's max-download-size 0x3f00000 (66060288); the plug-in's arm64 slice (Metal for arm64 apps) needs a smaller image first
 # (ios-hyper) Turnip, the GPU's Vulkan driver (components/metal/tools: the Mesa build), when it has been built
 [ -f "$OBJ/libvulkan_freedreno.dylib" ] && cp "$OBJ/libvulkan_freedreno.dylib" "$T/lib/libvulkan_freedreno.dylib"
+if [ "${NATIVE_ARM64E:-0}" = 1 ]; then
+	for lib in libvulkan_freedreno.dylib libhakios-clock.dylib libhakios-edgeback-app.dylib libhakios-weather-xr.dylib; do
+		case "$(/usr/bin/xcrun lipo -archs "$T/lib/$lib")" in
+			"arm64 arm64e"|"arm64e arm64") ;;
+			*) echo "missing arm64 or arm64e slice in $lib" >&2; exit 1 ;;
+		esac
+	done
+else
 python3 "$RN/../components/opengl/fat-arm64.py" "$T/lib/libvulkan_freedreno.dylib"
 # (NATIVEMETAL=1) the experimental Metal driver without Vulkan, for the programs metal_nm_procs= names
 if [ -f "$OBJ/libNativeAdrenoMetalV2.dylib" ]; then
@@ -380,6 +393,7 @@ fi
 [ -f "$T/lib/libhakios-clock.dylib" ] && python3 "$RN/../components/opengl/fat-arm64.py" "$T/lib/libhakios-clock.dylib"
 [ -f "$T/lib/libhakios-edgeback-app.dylib" ] && python3 "$RN/../components/opengl/fat-arm64.py" "$T/lib/libhakios-edgeback-app.dylib"
 [ -f "$T/lib/libhakios-weather-xr.dylib" ] && python3 "$RN/../components/opengl/fat-arm64.py" "$T/lib/libhakios-weather-xr.dylib"
+fi
 # (2026-12-22) Fast zip.Store / extract-dir unfairplay & ipatool overrides in /hakios/bin (preferred by installerd without reflashing DSU)
 [ -f "$OBJ/system-extra/usr/local/bin/unfairplay" ] && install -m 0755 "$OBJ/system-extra/usr/local/bin/unfairplay" "$T/bin/unfairplay"
 # ipatool only when asked (BUNDLE_IPATOOL=1): it is 45 MB, the system image has it (/usr/local/bin), and with it here the kernel and
@@ -422,6 +436,12 @@ PY
 	echo "  signed ad hoc: ${f#$T/}"
 done
 rm -f "$ENT"
+if [ "$BOARD" = fairlady ]; then
+	# The executable and the bundle's Info.plist must be signed together.
+	switch_module=$T/lib/ControlCenter/Bundles/HyperOSModule.bundle
+	/usr/bin/codesign --force --sign - --timestamp=none "$switch_module"
+	/usr/bin/codesign --verify --strict "$switch_module"
+fi
 # The audio server (audiomxd, Darwin 26's) with its output device above: volume, the slider in Control Center and the
 # sound of a timer depend on it. bluetoothd stays enabled: without it audiomxd asks for com.apple.bluetooth.xpc
 # thousands of times a second.
@@ -455,14 +475,18 @@ cat > "$J/com.ioshyper.installerd.plist" <<'PLIST'
 PLIST
 echo "  job com.ioshyper.installerd"
 # (popsicle) the rear screen's painter (components/rear/reard.m): music, timer, charging, clock on /dev/hakios-rear
-cp "$RN/../components/rear/com.ioshyper.reard.plist" "$J/com.ioshyper.reard.plist"
-echo "  job com.ioshyper.reard"
+if [ "$BOARD" != fairlady ]; then
+	cp "$RN/../components/rear/com.ioshyper.reard.plist" "$J/com.ioshyper.reard.plist"
+	echo "  job com.ioshyper.reard"
+fi
 # (popsicle) the GPS's fixes to locationd (components/location/locsim.m): "locsim gps", nothing before the first fix
 cp "$RN/../components/location/com.ioshyper.locsim.plist" "$J/com.ioshyper.locsim.plist"
 echo "  job com.ioshyper.locsim"
 # Face ID's engine (components/faceid/faceunlockd.m): SCAN / ENROLL for SpringBoard and Settings only, root, the front camera
-cp "$RN/../components/faceid/com.ioshyper.faceunlockd.plist" "$J/com.ioshyper.faceunlockd.plist"
-echo "  job com.ioshyper.faceunlockd"
+if [ "$BOARD" != fairlady ] || [ "${FACEID_V165:-}" != none ]; then
+	cp "$RN/../components/faceid/com.ioshyper.faceunlockd.plist" "$J/com.ioshyper.faceunlockd.plist"
+	echo "  job com.ioshyper.faceunlockd"
+fi
 # (popsicle) Bluetooth. com.apple.BlueTool runs ours: for a controller on a UART bluetoothd asks BlueTool to run the scripts
 # "boot", "init" and "deepsleep" (read in 24A437's: 0x1004d32a4, 0x1004d4150, 0x1004d4218), and Apple's knows Apple's chips only.
 # bluetoothd is kept alive as Apple's job says (mkjobs.py takes it out): it ends with status 0 where there is no Bluetooth,

@@ -53,6 +53,7 @@ hcc_say(NSString *line)
 static UIImage *
 hyperos_glyph(void)
 {
+#ifndef HAKIOS_COLOROS
 	/* The "MI" strokes alone, white on the button's glass, as wide as Control Center's own glyphs (28x28 pt). */
 	const CGSize sz = CGSizeMake(28.0, 28.0);
 	UIGraphicsBeginImageContextWithOptions(sz, NO, UIScreen.mainScreen.scale);
@@ -90,6 +91,7 @@ hyperos_glyph(void)
 	} else {
 		UIGraphicsEndImageContext();
 	}
+#endif
 	UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:22.0
 	                                                                                  weight:UIImageSymbolWeightMedium];
 	UIImage *sym = [UIImage systemImageNamed:@"arrow.triangle.2.circlepath.circle.fill" withConfiguration:cfg];
@@ -156,8 +158,13 @@ hcc_top_presenter(UIViewController *origin)
 	_presentingAlert = YES;
 	BOOL zh = [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"];
 	UIAlertController *ac = [UIAlertController
+#ifdef HAKIOS_COLOROS
+	    alertControllerWithTitle:zh ? @"切换到 ColorOS？" : @"Switch to ColorOS?"
+	                     message:zh ? @"手机将立即重启并直接进入 ColorOS。" : @"Your phone will restart and boot into ColorOS."
+#else
 	    alertControllerWithTitle:zh ? @"切换到澎湃 OS？" : @"Switch to HyperOS?"
 	                     message:zh ? @"手机将立即重启并直接进入澎湃 OS。" : @"Your phone will restart and boot into HyperOS."
+#endif
 	              preferredStyle:UIAlertControllerStyleAlert];
 	__weak typeof(self) weakSelf = self;
 	[ac addAction:[UIAlertAction actionWithTitle:zh ? @"取消" : @"Cancel"

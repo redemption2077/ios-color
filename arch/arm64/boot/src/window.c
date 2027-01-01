@@ -25,7 +25,7 @@ set_result(const char *what, uint64_t a, uint64_t b)
 static void
 print_memory_map(void)
 {
-	static uint8_t map_buf[65536];
+	static uint8_t map_buf[131072] __attribute__((aligned(8)));
 	uint64_t map_size = sizeof(map_buf), map_key, desc_size, totals[16];
 	uint32_t desc_ver;
 
@@ -59,7 +59,7 @@ static uint64_t low_dma;
 static int
 choose_window(const struct payload_info *pi)
 {
-	static uint8_t map_buf[65536];
+	static uint8_t map_buf[131072] __attribute__((aligned(8)));
 	uint64_t map_size = sizeof(map_buf), map_key, desc_size;
 	uint32_t desc_ver;
 	uint64_t best_base = 0, best_size = 0, top = 0;
@@ -72,10 +72,18 @@ choose_window(const struct payload_info *pi)
 		print("GetMemoryMap failed\n");
 		return 0;
 	}
+	if (desc_size < sizeof(efi_memory_descriptor) || desc_size % 8 || map_size % desc_size ||
+	    map_size > sizeof(map_buf)) {
+		print("invalid descriptor layout\n");
+		return 0;
+	}
 	for (uint64_t off = 0; off < map_size; off += desc_size) {
 		efi_memory_descriptor *d = (efi_memory_descriptor *)(map_buf + off);
 		if (d->type != EfiConventionalMemory) {
 			continue;
+		}
+		if (d->pages > ((~0ULL - d->phys_start) >> 12)) {
+			return 0;
 		}
 		uint64_t lo = d->phys_start, hi = d->phys_start + (d->pages << 12);
 		if (hi > top) {
@@ -128,7 +136,7 @@ choose_window(const struct payload_info *pi)
 	uint64_t claim = best_base;
 	efi_status s = BS->allocate_pages(AllocateAddress, EfiLoaderData, best_size >> 12, &claim);
 	print("phys window %x size %x, claim status %x\n", best_base, best_size, s);
-	if (EFI_ERROR(s)) {
+	if (EFI_ERROR(s) || claim != best_base) {
 		return 0;
 	}
 	win_base = best_base;

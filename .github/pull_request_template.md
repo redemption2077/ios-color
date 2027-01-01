@@ -9,12 +9,12 @@
 
 - [ ] `make check` passes
 - [ ] `kernel/verify.sh` passes (if `kernel/` changed)
-- [ ] Kernel built with `kernel/build.sh`
-- [ ] Tried on a Xiaomi 17 Pro Max: what you did, what happened (and what you could not check)
+- [ ] Built with `BOARD=fairlady bash ios-hyper-build.sh` or the affected board’s equivalent
+- [ ] Tested on a device. Include board, firmware, observations and anything left to test.
 
 ## Checklist
 
-- [ ] No Apple files, vendor firmware, device trees, built output or anything personal (accounts, keys, logs)
+- [ ] No Apple files, vendor firmware, extracted device trees, built output or anything personal (accounts, keys, logs)
 - [ ] Device-specific values are in a device package, not in driver code
 - [ ] Generated files are current (`make docs`, `kernel/export.sh`)
 - [ ] A new driver is off by default, checks its feature, and has a read-only first level

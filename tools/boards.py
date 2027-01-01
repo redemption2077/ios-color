@@ -92,7 +92,7 @@ SOC_SCHEMA = {
                'dispcc_mdss_gdscr': (int, False), 'dispcc_mdss_ahb_cbcr': (int, False),
                'dispcc_mdss_pclk0_cbcr': (int, False), 'dispcc_mdss_mdp_cbcr': (int, False)},
     'display': {'dsi0': (int, True), 'intf1': (int, False)},
-    'thermal': {'tsens': ([int], True)},
+    'thermal': {'tsens': ([int], True), 'sensor_counts': ([int], False)},
     'spmi': {'core': (int, True), 'cnfg': (int, True), 'observer': (int, True), 'channels': (int, False),
              'ee': (int, False), 'channel_map': (int, False), 'bus': (int, False), 'cnfg_bus1': (int, False)},
     'adreno': {'gpu': (int, True), 'gmu': (int, True), 'gpucc': (int, True), 'cx_misc': (int, True), 'rscc': (int, True),
@@ -130,7 +130,7 @@ BOARD_SCHEMA = {
     'backlight': {'type': (('dcs', 'soft', 'none'), True), 'panel_mode': (('command', 'video'), False),
                   'min': (int, False), 'max': (int, False), 'restore': (int, False), 'bytes': (int, False),
                   'byte_order': (('msb-first', 'lsb-first'), False)},
-    'thermal': {'floor_mhz': ([int], False)},
+    'thermal': {'floor_mhz': ([int], False), 'observe_only': (bool, False)},
     'torch': {'flash': (int, True), 'alarm': (int, True)},
     'haptic': {'sda': (int, True), 'scl': (int, True), 'reset': (int, True), 'interrupt': (int, True),
                'f0_calibration': (int, True)},
@@ -155,7 +155,7 @@ BOARD_SCHEMA = {
     'speaker': {'sda': (int, True), 'scl': (int, True), 'addresses': ([int], True), 'interrupts': ([int], True),
                 'sound_pins': ([int], True), 'sound_function': (int, True), 'tdm': (int, False)},
     'buttons': {'pon': (int, True), 'volume_up': (int, False), 'volume_up_tlmm': (int, False), 'pon_name': (str, False),
-                'volume_up_name': (str, False)},
+                'volume_up_name': (str, False), 'volume_down': (int, False)},
     'rtc': {'peripheral': (int, True), 'name': (str, False)},
     'adsp': {'firmware': (str, True), 'memory': (int, True), 'memory_size': (int, True),
              'charge_counter_divisor': (int, False)},
@@ -174,7 +174,8 @@ BOARD_SCHEMA = {
              'dsp_memory_size': (int, False), 'pins': ([int], False), 'supplies': ([str], False)},
     'storage': {'type_guid': (str, True), 'unique_guid': (str, True), 'first_lba': (U64, True), 'last_lba': (U64, True),
                 'write_first': (U64, True)},
-    'loader': {'fb_base': (U64, False), 'fb_width': (int, False), 'log_other_cpu': (bool, False), 'uefi_charger': (bool, False),
+    'loader': {'fb_base': (U64, False), 'fb_width': (int, False), 'fb_height': (int, False),
+               'log_other_cpu': (bool, False), 'uefi_charger': (bool, False),
                'no_watchdog': (bool, False), 'dsu_darwin': (U64, False)},
     'uefi': {'fd_base': (U64, True), 'fd_size': (int, True), 'header_version': (int, False)},
     'boot': {'fastboot_product': (str, True), 'cpus': (int, True), 'bootargs': ([str], True)},
@@ -431,7 +432,8 @@ def status_text(name, board, soc):
     line('backlight', {'dcs': 'the panel takes MIPI DCS brightness (backlight=1 looks, backlight=2 writes)',
                        'soft': 'the picture is darkened in software',
                        'none': 'none'}.get(light.get('type'), 'no [backlight] section'))
-    line('thermal', 'its floors are set (thermal=1 looks, thermal=2 limits)' if 'thermal' in board else
+    line('thermal', 'TSENS observation only (explicit thermal=1)' if board.get('thermal', {}).get('observe_only') else
+         'its floors are set (thermal=1 looks, thermal=2 limits)' if 'thermal' in board else
          'no [thermal] section' + ('' if 'thermal' in soc and ('cpufreq' in soc or 'scmi_perf' in soc) else
                                    ': needs [thermal] and [cpufreq] or [scmi_perf] in soc.dtsi first'))
     line('rtc', "the PMIC's clock is read once at boot (rtc=0 leaves it alone)" if 'rtc' in board else
@@ -799,17 +801,22 @@ def load(problems=None):
                                  "peripheral's registers (0x2ee: slave 2, registers 0xee00)")
         keys = data.get('buttons')
         if keys is not None:
-            if ('volume_up' in keys) == ('volume_up_tlmm' in keys):
-                problems.add(f'{rel} [buttons]', 'volume up is one of volume_up (a PMIC GPIO) or volume_up_tlmm (a pin of the SoC)')
+            if sum(k in keys for k in ('volume_up', 'volume_up_tlmm', 'volume_down')) != 1:
+                problems.add(f'{rel} [buttons]', 'specify one GPIO: volume_up, volume_up_tlmm or volume_down (RESIN is the other key)')
+            if 'volume_down' in keys and 'volume_up_name' in keys:
+                problems.add(f'{rel} [buttons]', 'volume_up_name cannot label a volume_down pin')
             if 'volume_up_tlmm' in keys and not 0 < keys['volume_up_tlmm'] < 256:
                 problems.add(f'{rel} [buttons]', f'volume_up_tlmm = {keys["volume_up_tlmm"]}: a TLMM pin, 1 to 255')
-            for key in [k for k in ('pon', 'volume_up') if k in keys]:
+            for key in [k for k in ('pon', 'volume_up', 'volume_down') if k in keys]:
                 # slave << 8 | peripheral: sixteen slaves on the bus, and no peripheral 0 for a key
                 if not 0 < keys[key] <= 0xfff or keys[key] & 0xff == 0:
                     problems.add(f'{rel} [buttons]', f'{key} = {keys[key]:#x}: SPMI slave << 8 | the high byte of the '
                                                      "peripheral's registers (0x18d: slave 1, registers 0x8d00)")
-            if keys['pon'] == keys.get('volume_up'):
-                problems.add(f'{rel} [buttons]', 'pon and volume_up are two peripherals')
+            if keys['pon'] in (keys.get('volume_up'), keys.get('volume_down')):
+                problems.add(f'{rel} [buttons]', 'pon and the GPIO must name two peripherals')
+        loader = data.get('loader', {})
+        if 'fb_height' in loader and not (loader['fb_height'] and loader.get('fb_width') and loader.get('fb_base')):
+            problems.add(f'{rel} [loader]', 'fb_height requires nonzero framebuffer base, width and height')
         clock = data.get('rtc')
         if clock is not None and (not 0 < clock['peripheral'] <= 0xfff or clock['peripheral'] & 0xff == 0):
             problems.add(f'{rel} [rtc]', f'peripheral = {clock["peripheral"]:#x}: SPMI slave << 8 | the high byte of the '
@@ -924,8 +931,17 @@ def load(problems=None):
                                                  f'(soc.dtsi [cpufreq] domain_cores)')
             if 'thermal' not in soc:
                 problems.add(rel, '[thermal] needs [thermal] in soc.dtsi')
-            if 'cpufreq' not in soc and 'scmi_perf' not in soc:
+            if thermal.get('observe_only'):
+                if 'floor_mhz' in thermal or 'cpufreq' in soc or 'scmi_perf' in soc:
+                    problems.add(rel, 'observe-only thermal board must not supply frequency control data')
+                if not soc.get('thermal', {}).get('sensor_counts'):
+                    problems.add(rel, 'thermal observation needs explicit sensor counts')
+            elif 'cpufreq' not in soc and 'scmi_perf' not in soc:
                 problems.add(rel, '[thermal] needs [cpufreq] or [scmi_perf] in soc.dtsi')
+            counts = soc.get('thermal', {}).get('sensor_counts')
+            if counts is not None and (len(counts) != len(soc.get('thermal', {}).get('tsens', [])) or
+                                       any(n < 1 or n > 16 for n in counts)):
+                problems.add(rel, 'thermal sensor-counts must list 1..16 sensors per TM controller')
             if len(soc.get('thermal', {}).get('tsens', [])) > TSENS_MAX:
                 problems.add(rel, f'soc.dtsi: at most {TSENS_MAX} TSENS controllers')
         bus = soc.get('spmi', {}).get('bus', 0) if isinstance(soc.get('spmi'), dict) else 0
@@ -1101,7 +1117,8 @@ def table_text(socs, boards):
         if keys:
             names = ''.join(f', .{key} = {c_string(keys[key])}' for key in ('pon_name', 'volume_up_name') if key in keys)
             tlmm = f', .volume_up_tlmm = {keys["volume_up_tlmm"]}' if 'volume_up_tlmm' in keys else ''
-            out.append(f'\t\t.buttons = {{ .pon = {keys["pon"]:#05x}, .volume_up = {keys.get("volume_up", 0):#05x}{tlmm}{names} }},')
+            pin = 'volume_down' if 'volume_down' in keys else 'volume_up'
+            out.append(f'\t\t.buttons = {{ .pon = {keys["pon"]:#05x}, .{pin} = {keys.get(pin, 0):#05x}{tlmm}{names} }},')
         clock = board.get('rtc')
         if clock:
             name = f', .name = {c_string(clock["name"])}' if 'name' in clock else ''
@@ -1242,10 +1259,12 @@ def table_text(socs, boards):
             ]
         if has_thermal:
             floors = ', '.join(str(v) for v in thermal.get('floor_mhz', [])) or '0'
+            counts = ', '.join(str(v) for v in soc['thermal'].get('sensor_counts', [])) or '0'
             out += [
                 '\t\t.thermal = {',
                 f'\t\t\t.tsens = {{ {", ".join(f"{v:#010x}" for v in tsens)} }},',
                 f'\t\t\t.floor_mhz = {{ {floors} }},',
+                f'\t\t\t.sensor_counts = {{ {counts} }}, .observe_only = {int(thermal.get("observe_only", False))},',
                 '\t\t},',
             ]
         out.append('\t},')
@@ -1298,7 +1317,8 @@ def platforms_text(socs, boards):
                    *( [f'.mpidr = (const uint64_t[]){{ {", ".join(f"{m:#x}" for m in platform["mpidr"])} }}']
                       if platform.get('mpidr') else []),
                    f'.fb_base = {loader.get("fb_base", 0):#010x}',
-                   f'.fb_width = {loader.get("fb_width", 0)}']
+                   f'.fb_width = {loader.get("fb_width", 0)}',
+                   f'.fb_height = {loader.get("fb_height", 0)}']
         own = board.get('storage')
         if own:
             fields.append(f'.own = {{ .type = {c_guid(own["type_guid"])}, .unique = {c_guid(own["unique_guid"])},\n'
@@ -1583,10 +1603,10 @@ def new_board(name, soc_name, dts=None, panel=None, description=None, moved=Fals
         out.end()
 
     keys = board.get('buttons', {})
-    if 'pon' in keys and 'volume_up' in keys:
+    if 'pon' in keys and any(k in keys for k in ('volume_up', 'volume_down', 'volume_up_tlmm')):
         section(('The keys on the PMICs, for the feature "buttons-pmic": SPMI slave << 8 | the high byte of the',
                  "peripheral's registers."), 'buttons',
-                [(key, keys[key]) for key in ('pon', 'pon_name', 'volume_up', 'volume_up_name') if key in keys])
+                [(key, keys[key]) for key in ('pon', 'pon_name', 'volume_up', 'volume_up_name', 'volume_down', 'volume_up_tlmm') if key in keys])
     clock = board.get('rtc', {})
     if 'peripheral' in clock:
         section(("The PMIC's real-time clock, read once at boot (rtc=0 leaves it alone): SPMI slave << 8 | the high byte",

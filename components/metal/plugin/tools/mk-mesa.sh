@@ -50,7 +50,7 @@ if [ ! -d mesa-$VERSION ] || [ "$(cat mesa-$VERSION/.hakios-patches 2>/dev/null)
 	rm -rf mesa-$VERSION build-*
 	tar xJf mesa-$VERSION.tar.xz
 	for p in "${PATCHES[@]}"; do
-		patch -s --no-backup-if-mismatch -d mesa-$VERSION -p1 < "$HERE/mesa/$p"
+		patch -s -d mesa-$VERSION -p1 < "$HERE/mesa/$p"
 	done
 	echo "$STAMP" > mesa-$VERSION/.hakios-patches
 fi
@@ -70,9 +70,9 @@ cat > cross-$IOS_ARCH.ini <<INI
 c = ['$CC', '-arch', '$IOS_ARCH', '-isysroot', '$SDK', '-D_DARWIN_C_SOURCE']
 cpp = ['$CC++', '-arch', '$IOS_ARCH', '-isysroot', '$SDK', '-D_DARWIN_C_SOURCE', '-fuse-cxa-atexit']
 objc = ['$CC', '-arch', '$IOS_ARCH', '-isysroot', '$SDK', '-D_DARWIN_C_SOURCE']
-ar = 'llvm-ar'
-ranlib = 'llvm-ranlib'
-strip = 'llvm-strip'
+ar = '${MESA_AR:-llvm-ar}'
+ranlib = '${MESA_RANLIB:-llvm-ranlib}'
+strip = '${MESA_STRIP:-llvm-strip}'
 pkg-config = 'false'
 
 [host_machine]
@@ -99,7 +99,7 @@ BUILD=build-$IOS_ARCH
 ARCHIVES="src/compiler/air/libair.a $(awk '/^MESA_ARCHIVE_PATHS *=/ { on = 1; next }
 	on { line = $0; more = line ~ /\\[ \t]*$/; sub(/\\[ \t]*$/, "", line); print line; if (!more) exit }' \
 	"$HERE/kernels.mk" | tr -s ' \t\n' ' ')"
-ninja -C $BUILD $ARCHIVES > ninja-$IOS_ARCH.log
+ninja ${JOBS:+-j$JOBS} -C $BUILD $ARCHIVES > ninja-$IOS_ARCH.log
 for a in $ARCHIVES; do
 	[ -s $BUILD/$a ] || { echo "mk-mesa.sh: $BUILD/$a was not made (ninja-$IOS_ARCH.log)" >&2; exit 1; }
 done

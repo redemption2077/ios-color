@@ -955,6 +955,10 @@ hakios_sm8850_aop_send(const char *text)
 	return mailbox_send(text);
 }
 
+/* Only the IPCC and AOP helpers above are shared. The rest uses the Xiaomi
+ * ADSP graphs and voice calibration, unavailable on other boards. */
+#include "kconfig.h"
+#if CONFIG_MODEM_SM8850
 /* ---- RPMh: the DSP's two rails, asked for while it boots ------------------------------------------------ */
 
 /*
@@ -8087,3 +8091,5 @@ hakios_sm8850_adsp_init(void)
 	}
 	printf("adsp: the system goes on starting\n");
 }
+
+#endif /* CONFIG_MODEM_SM8850 */

@@ -1,8 +1,19 @@
 diff --git a/BootShim/BootShim.S b/BootShim/BootShim.S
-index 4d20855..5b7d461 100644
 --- a/BootShim/BootShim.S
 +++ b/BootShim/BootShim.S
-@@ -28,6 +28,27 @@ _CopyLoop:
+@@ -17,6 +17,11 @@
+ #endif
+ 
+ _Start:
++#ifdef FAIRLADY_C25
++  /* Keep the source FD and ABL's live FDT across the relocation. */
++  mov   x9, x1
++  mov   x11, x0
++#endif
+   mov   x4, x1
+   ldr   x5, =FD_BASE
+   cmp   x4, x5
+@@ -28,9 +33,48 @@
    stp   x2, x3, [x5], #16
    subs  x6, x6, #16
    b.ne  _CopyLoop
@@ -30,6 +41,27 @@ index 4d20855..5b7d461 100644
    ldr   x5, =FD_BASE
  
  _Entry:
++#ifdef FAIRLADY_C25
++  /* PLZ110 v10 mailbox (luuuzzzz/UniXNU-fairlady). mkbase.py checks
++   * the last FD page is free. PEI validates XNUP against the live FDT
++   * before copying any payload. No early writes at the Xiaomi address. */
++  ldr   x7, =FD_BASE
++  ldr   x8, =FD_SIZE
++  add   x7, x7, x8
++  sub   x7, x7, #4096
++  movz  x8, #0x4146
++  movk  x8, #0x5249, lsl #16
++  movk  x8, #0x414c, lsl #32
++  movk  x8, #0x5944, lsl #48
++  stp   x8, x11, [x7], #16
++  stp   x9, x5, [x7], #16
++  ldr   x8, =FD_SIZE
++  mov   x10, #1
++  stp   x8, x10, [x7]
++#endif
+   br    x5
+ 
+ _Dead:
 diff --git a/Resources/Configs/popsicle.toml b/Resources/Configs/popsicle.toml
 new file mode 100644
 index 0000000..1d96d51
@@ -245,7 +277,7 @@ new file mode 100644
 index 0000000..f627983
 --- /dev/null
 +++ b/Silicon/Silicium/SiliciumPkg/Library/BootManagerLib/XnuLoader.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,40 @@
 +#ifndef _XNU_LOADER_H_
 +#define _XNU_LOADER_H_
 +
@@ -258,7 +290,9 @@ index 0000000..f627983
 +// (ends 0xD8800000) and trust_ui_vm_region (starts 0xF3800000). Must match mkxnuimg-popsicle.py, the
 +// "XNU Payload" entry of popsiclePkg's MemoryMapLib and PAYLOAD_BASE in xnuloader/loader.c.
 +//
++#ifndef XNU_PAYLOAD_BASE
 +#define XNU_PAYLOAD_BASE      0xE0600000ULL
++#endif
 +#define XNU_PAYLOAD_MAX_SIZE  0x04000000ULL
 +#define XNU_PAYLOAD_MAGIC     0x50554E58 // "XNUP"
 +

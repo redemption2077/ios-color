@@ -440,7 +440,16 @@ diff --git a/osfmk/arm/model_dep.c b/osfmk/arm/model_dep.c
 diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
 --- a/osfmk/arm/pmap/pmap.c
 +++ b/osfmk/arm/pmap/pmap.c
-@@ -93,6 +93,8 @@
+@@ -83,6 +83,8 @@
+ #include <arm/trap_internal.h>
+ 
+ #include <arm64/proc_reg.h>
++#include "../../../bsd/dev/board/kconfig.h"
++#include <Fairlady/AddressSpace.h>
+ #include <pexpert/arm64/boot.h>
+ #include <arm64/ppl/sart.h>
+ #include <arm64/ppl/uat.h>
+@@ -93,6 +95,8 @@
  
  #include <pexpert/device_tree.h>
  
@@ -449,7 +458,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  #include <san/kasan.h>
  #include <sys/cdefs.h>
  
-@@ -128,6 +130,11 @@ _Static_assert(ARM_PGBYTES == PMAP_ROOT_ALLOC_SIZE, "Unexpected L1 Size");
+@@ -128,6 +132,11 @@ _Static_assert(ARM_PGBYTES == PMAP_ROOT_ALLOC_SIZE, "Unexpected L1 Size");
  
  extern u_int32_t random(void); /* from <libkern/libkern.h> */
  
@@ -461,7 +470,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  static bool alloc_asid(pmap_t pmap);
  static void free_asid(pmap_t pmap);
  static void flush_mmu_tlb_region_asid_async(vm_offset_t va, size_t length, pmap_t pmap, bool last_level_only, bool strong);
-@@ -2249,6 +2256,16 @@ pmap_bootstrap(
+@@ -2249,6 +2258,16 @@ pmap_bootstrap(
  	lck_attr_setdefault(&pmap_lck_rw_attr);
  	pmap_lck_rw_attr.lck_attr_val |= LCK_ATTR_RW_NO_SLEEP;
  
@@ -478,7 +487,66 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  #if XNU_MONITOR
  #if (DEVELOPMENT || DEBUG) || CONFIG_CSR_FROM_DT
  	pmap_ppl_disable = ml_unsafe_kernel_text();
-@@ -4510,7 +4527,7 @@ pmap_remove_options(
+@@ -2966,6 +2985,8 @@ pmap_recycle_page(ppnum_t pn)
+ }
+ 
+ 
++/* Software walks and nested pmaps keep the original bounds. The
++ * hardware root on PLZ110 arm64e is a separate L0 in the same VM page. */
+ static vm_size_t
+ pmap_root_alloc_size(pmap_t pmap)
+ {
+@@ -3085,9 +3106,18 @@ pmap_create_options_internal(
+ 
+ 	p->tt_entry_free = (tt_entry_t *)0;
+ 	tte_index_max = ((unsigned)pmap_root_alloc_size(p) / sizeof(tt_entry_t));
++#if PLZ_USER_L0
++	/* L1 needs a full aligned hardware page as a child table. Charge
++	 * one whole VM page per pmap, including the hardware L0. */
++	if (PAGE_SIZE != 16384 || tte_index_max != 256) {
++		panic("PLZ110: unsupported TTBR0 table geometry");
++	}
++#endif
+ 
+ 
+-#if XNU_MONITOR
++#if PLZ_USER_L0
++	p->tte = pmap_tt1_allocate(p, PAGE_SIZE, 0);
++#elif XNU_MONITOR
+ 	p->tte = pmap_tt1_allocate(p, pmap_root_alloc_size(p), PMAP_TT_ALLOCATE_NOWAIT);
+ #else
+ 	p->tte = pmap_tt1_allocate(p, pmap_root_alloc_size(p), 0);
+@@ -3098,6 +3128,17 @@ pmap_create_options_internal(
+ 	}
+ 
+ 	p->ttep = ml_static_vtop((vm_offset_t)p->tte);
++#if PLZ_USER_L0
++	/* This page can come from the root freelist. Clear even the unused
++	 * L1 entries before a hardware walk can ever observe the new root. */
++	if (p->ttep & PAGE_MASK) {
++		panic("PLZ110: misaligned TTBR0 storage");
++	}
++	bzero(p->tte, PAGE_SIZE);
++	tt_entry_t * const l0 = (tt_entry_t *)((vm_offset_t)p->tte + ARM_PGBYTES);
++	l0[0] = p->ttep | ARM_TTE_TYPE_TABLE | ARM_TTE_VALID;
++	p->ttep += ARM_PGBYTES;
++#endif
+ 	PMAP_TRACE(4, PMAP_CODE(PMAP__TTE), VM_KERNEL_ADDRHIDE(p), VM_KERNEL_ADDRHIDE(p->min), VM_KERNEL_ADDRHIDE(p->max), p->ttep);
+ 
+ 	/* nullify the translation table */
+@@ -3384,7 +3425,11 @@ pmap_destroy_internal(
+ 
+ 
+ 	if (pmap->tte) {
++#if PLZ_USER_L0
++		pmap_tt1_deallocate(pmap, pmap->tte, PAGE_SIZE, 0);
++#else
+ 		pmap_tt1_deallocate(pmap, pmap->tte, pmap_root_alloc_size(pmap), 0);
++#endif
+ 		pmap->tte = (tt_entry_t *) NULL;
+ 		pmap->ttep = 0;
+ 	}
+@@ -4510,7 +4555,7 @@ pmap_remove_options(
  	while (va < end) {
  		vm_map_address_t l;
  
@@ -487,7 +555,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  		/* rdar://84856940 */
  		unsigned int const BATCH_SIZE = 128 * pt_attr_leaf_size(pt_attr);
  
-@@ -4522,9 +4539,9 @@ pmap_remove_options(
+@@ -4522,9 +4567,9 @@ pmap_remove_options(
  			// We're not allowed to cross an L2 boundary.
  			l = l_twig;
  		}
@@ -499,7 +567,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  		if (l > end) {
  			l = end;
  		}
-@@ -4952,8 +4969,8 @@ pmap_page_protect_options_with_flush_range(
+@@ -4952,8 +4997,8 @@ pmap_page_protect_options_with_flush_range(
  			}
  #endif
  			if (remove && (options & PMAP_OPTIONS_COMPRESSOR)) {
@@ -510,7 +578,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  			}
  			goto protect_skip_pve_pass1;
  		}
-@@ -6028,7 +6045,11 @@ wimg_to_pte(unsigned int wimg, pmap_paddr_t pa)
+@@ -6028,7 +6073,11 @@ wimg_to_pte(unsigned int wimg, pmap_paddr_t pa)
  		pte |= ARM_PTE_NX | ARM_PTE_PNX;
  		break;
  	case VM_WIMG_WCOMB:
@@ -523,7 +591,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
  		} else {
  #if HAS_FEAT_XS
-@@ -7235,7 +7256,8 @@ void
+@@ -7235,7 +7284,8 @@ void
  pmap_sync_page_attributes_phys(
  	ppnum_t pp)
  {
@@ -533,7 +601,26 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  }
  
  #if CONFIG_COREDUMP
-@@ -12243,7 +12265,8 @@ pmap_cs_lockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
+@@ -7966,6 +8016,18 @@ pmap_clear_user_ttb(void)
+ 	pmap_clear_user_ttb_ppl();
+ #else
+ 	pmap_clear_user_ttb_internal();
++#endif
++#if PLZ_USER_L0
++	/* CPU_ON and the idle reset path enter with TCR_EL1_BOOT. Switch
++	 * each core to the same user root depth as arm_vm_init, with the
++	 * invalid TTBR0 installed and before the caller's TLB flush. */
++	uint64_t tcr = get_tcr();
++	if ((tcr & TCR_T0SZ_MASK) == T0SZ_BOOT) {
++		set_tcr((tcr & ~TCR_T0SZ_MASK) | PLZ_USER_T0SZ);
++	}
++	if ((get_tcr() & TCR_T0SZ_MASK) != PLZ_USER_T0SZ) {
++		panic("PLZ110: secondary TTBR0 width mismatch");
++	}
+ #endif
+ 	PMAP_TRACE(3, PMAP_CODE(PMAP__CLEAR_USER_TTB) | DBG_FUNC_END);
+ }
+@@ -12243,7 +12305,8 @@ pmap_cs_lockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
  #if XNU_MONITOR
  	pmap_ppl_lockdown_pages(kva, size, PVH_FLAG_LOCKDOWN_CS, ppl_writable);
  #else
@@ -543,7 +630,7 @@ diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
  #endif
  }
  
-@@ -12253,7 +12276,8 @@ pmap_cs_unlockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
+@@ -12253,7 +12316,8 @@ pmap_cs_unlockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
  #if XNU_MONITOR
  	pmap_ppl_unlockdown_pages(kva, size, PVH_FLAG_LOCKDOWN_CS, ppl_writable);
  #else
@@ -591,6 +678,40 @@ diff --git a/osfmk/arm/rtclock.c b/osfmk/arm/rtclock.c
  }
  
  void
+diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -40,6 +40,8 @@
+ 
+ #include <machine/atomic.h>
+ #include <arm64/proc_reg.h>
++#include "../../bsd/dev/board/kconfig.h"
++#include <Fairlady/AddressSpace.h>
+ #include <arm64/lowglobals.h>
+ #include <arm/cpu_data_internal.h>
+ #include <arm/misc_protos.h>
+@@ -2168,6 +2170,21 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 
+ 	set_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);
+ 
++#if PLZ_USER_L0
++	/* The zero invalid table is valid for either walk depth. The
++	 * identity map is gone, TTBR1 is final, and no user task exists.
++	 * Retain the kernel half, granules and all memory attributes. */
++	uint64_t plz_tcr = get_tcr();
++	if ((plz_tcr & TCR_T0SZ_MASK) != T0SZ_BOOT ||
++	    (plz_tcr & (TCR_TG0_GRANULE_MASK << TCR_TG0_GRANULE_SHIFT)) != TCR_TG0_GRANULE_4KB) {
++		panic("PLZ110: unexpected bootstrap translation geometry");
++	}
++	uint64_t plz_user_tcr = (plz_tcr & ~TCR_T0SZ_MASK) | PLZ_USER_T0SZ;
++	set_tcr(plz_user_tcr);
++	if (get_tcr() != plz_user_tcr) {
++		panic("PLZ110: TTBR0 address width not accepted");
++	}
++#endif
+ 	flush_mmu_tlb();
+ 	kva_active = TRUE;
+ 	// global table pointers may need to be different due to physical aperture remapping
 diff --git a/osfmk/arm64/caches_asm.s b/osfmk/arm64/caches_asm.s
 --- a/osfmk/arm64/caches_asm.s
 +++ b/osfmk/arm64/caches_asm.s

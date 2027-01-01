@@ -4,11 +4,9 @@
 # is a test of the phone: none of them runs on it, and none decides what is built for it. To bring one back, fix it and
 # take its line out.
 #
-# the repository's own rules (HakiOS keeps phones out of its tree; this repository is one phone's port)
+# the repository's own rules (HakiOS keeps phones out of its tree; ios-hyper includes its own board packages)
 tools_test              # chip addresses in drivers (the Peach Wi-Fi core), the loader's new menu files, README names
 maintainers_test        # MAINTAINERS and tools/README.md do not list the port's new files yet
-kconfig_test            # the popsicle configuration's drivers
-boards_test             # "the repository names no phone"; the buttons' Volume Up as a pin of the SoC
 darwin_tools_test       # the pruned image keeps Maps here
 # process 1
 init_test               # one message's wording (dark appearance)

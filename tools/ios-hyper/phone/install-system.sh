@@ -1,4 +1,5 @@
 #!/bin/bash
+# For OnePlus 15T see Documentation/fairlady.md. ColorOS on B, named ioshyper DSU.
 # tools/ios-hyper/phone/install-system.sh SYSTEM.apfs [64|128|256]: the FIRST install of the iOS system image on YOUR phone
 # (in HyperOS, USB debugging, root for the shell): Android's own Dynamic System Update makes a reserved file in /data (a
 # "DSU" of 64, 128 or 256 GB: iOS's storage, what Settings shows as its capacity -- asked when not given) with the system
@@ -120,22 +121,42 @@ esac
 SIZE=$((GB * 1000000000))         # (decimal GB, as phones count them: Settings shows exactly 64/128/256 GB)
 STORE=$((2042368 * 4096))         # where iOS's data begins (bsd/dev/board/ufs.c UFS_WRITE_FIRST): the image must end before
 [ -s "$IMG" ] || die "no $IMG"
-isz=$(stat -c %s "$IMG")
+isz=$(wc -c < "$IMG" | tr -d "[:space:]")
 [ $((isz % 4096)) = 0 ] || die "$IMG is not whole 4 KB blocks"
 [ "$isz" -lt "$STORE" ] || die "$IMG ($isz bytes) reaches iOS's data area at $STORE"
-[ "$(adb get-state 2>/dev/null | tr -d '\r')" = device ] || die "no phone in HyperOS on adb"
+[ "$(adb get-state 2>/dev/null | tr -d '\r')" = device ] || die "no Android phone on adb"
+INSTALL_DIR=
 case "$(ad shell getprop ro.product.device)" in
 popsicle|pandora) ;;
-*) die "this is not a Xiaomi 17 Pro Max (popsicle) or 17 Pro (pandora)" ;;
+OP64DDL1)
+	# ColorOS 17 requires a named child of /data/gsi/dsu. The parent
+	# alone is rejected by gsid before creating either partition.
+	INSTALL_DIR='--install-dir /data/gsi/dsu/ioshyper --no-reboot'
+	[ "$(ad shell getprop ro.product.model)" = PLZ110 ] &&
+		[ "$(ad shell getprop ro.boot.prjname)" = 25821 ] &&
+		[ "$(ad shell getprop ro.boot.slot_suffix)" = _b ] &&
+		[ "$(ad shell getprop ro.boot.vbmeta.device_state)" = unlocked ] &&
+		[ "$(ad shell getprop ro.build.version.ota)" = PLZ110_11.C.25_1250_202612042338 ] ||
+		die "expected unlocked PLZ110 C.25 running from B"
+	python3 "$(dirname "$0")/update-system.py" "$IMG" --check-install
+	[ "$(su_ 'getprop ro.gsid.image_running')" != 1 ] || die "already running a GSI"
+	[ "$(su_ 'gsi_tool status' | sed -n 1p)" = normal ] || die "a DSU already exists or gsid is unavailable"
+	[ "$(su_ 'for d in /metadata/gsi/dsu /data/gsi/dsu; do [ -d "$d" ] && [ -z "$(ls -A "$d")" ] || exit 1; done; echo clear')" = clear ] ||
+		die "another DSU has files on this phone" ;;
+*) die "unsupported phone" ;;
 esac
 [ "$(su_ 'id -u')" = 0 ] || die "no root for the shell (grant \"Shell\" in KernelSU/Magisk)"
 status=$(su_ 'gsi_tool status' | sed -n 1p)
 [ "$status" != installed ] || die "this phone already has a DSU (gsi_tool status: installed). To put a new system image on it and keep iOS's data: tools/ios-hyper/phone/update-system.py. To replace it (iOS's data goes with it): adb shell su -c 'gsi_tool wipe', then run this again"
-free=$(su_ "df $R/data | tail -1" | awk '{print $4 * 1024}')   # (toybox df: 1K blocks; -B1 is not supported)
-need=$((SIZE + isz))
+free=$(su_ "df $R/data | tail -1" | awk '$4 ~ /^[0-9]+$/ {printf "%.0f", $4 * 1024}')   # (toybox df: 1K blocks; -B1 is not supported)
+need=$((SIZE + isz + 1073741824))
 free_gb=$((free / 1000000000)); need_gb=$((need / 1000000000))
 [ "$free" -gt $((need + 16 * 1024 * 1024 * 1024)) ] ||
 	die "HyperOS has $free_gb GB free; $GB GB for iOS needs $need_gb GB + 16 GB to spare: choose a smaller size, or free some space"
+if [ "${IOS_HYPER_CHECK_ONLY:-0}" = 1 ]; then
+	echo "install-system.sh: ready, $free_gb GB free, $GB GB DSU plus temporary files"
+	exit 0
+fi
 echo "install-system.sh: copying the system image to the phone ($((isz / 1000000)) MB)"
 adb push "$IMG" "$TMP" > /dev/null
 want=$(sha256sum < "$IMG" | cut -c1-64)
@@ -150,8 +171,13 @@ cat > "$said" <<EOF
 #!/system/bin/sh
 echo \$\$ > $IPID
 rm -f $IRC
-{ cat $TMP; head -c $((SIZE - isz)) /dev/zero; } | gsi_tool install --gsi-size $SIZE --userdata-size 1073741824 > $ILOG 2>&1
+{ cat $TMP; head -c $((SIZE - isz)) /dev/zero; } | gsi_tool install $INSTALL_DIR --gsi-size $SIZE --userdata-size 1073741824 > $ILOG 2>&1
 rc=\$?
+# gsid enables its new GSI for one boot. Disable it here too, even if
+# adb disconnects between the copy and the host's finish step.
+if [ "\$rc" = 0 ] && [ "\$(getprop ro.product.device)" = OP64DDL1 ]; then
+    gsi_tool disable >> "$ILOG" 2>&1 || echo "disable pending" >> "$ILOG"
+fi
 echo "install-rc=\$rc" >> $ILOG
 echo "\$rc" > $IRC
 rm -f $IPID

@@ -4,7 +4,7 @@
  * "buttons-pmic": where the arbiter is comes from the SoC file (spmi { }), which peripherals the keys
  * are on from the board file (buttons { }).
  *
- * None of the three is a pin of the SoC. They are inputs of two of the power management chips; on
+ * The GPIO may be on TLMM or a PMIC. On PLZ110 RESIN is up and the GPIO is down. On
  * the two phones this was written on:
  *   power        KPDPWR_N of the power-on block ("PON") of the PMK8350
  *   volume down  RESIN_N of the same block
@@ -85,6 +85,8 @@ static vm_offset_t tlmm;
 static unsigned volume_up_tlmm;
 
 static struct hakios_spmi arb;
+/* PLZ110: an ambiguous or foreign V8 channel must never be used. */
+static bool strict_v8;
 
 /*
  * One transfer at a time through the arbiter for this system, whoever asks (the flashlight's
@@ -159,12 +161,22 @@ find_channel(struct peripheral *p)
 	for (uint32_t n = 0; n < arb.channels; n++) {
 		uint32_t map = hakios_spmi_channel_map(&arb, n), owner;
 
-		if (map == 0 || SPMI_ID_OF(map) != p->id) {
+		if (map == 0 || (strict_v8 ? ((map >> 8) & 0x1fff) : SPMI_ID_OF(map)) != p->id) {
 			continue;
 		}
 		owner = hakios_spmi_channel_owner(&arb, n);
 		printf("buttons: channel %u is %s (%#x); written by system %u%s\n", n, p->name, map, owner,
 		    (map & ARB_CHANNEL_INTERRUPTS) ? ", which also gets its interrupts" : "");
+		if (strict_v8) {
+			if (owner != arb.system) {
+				continue;
+			}
+			if (p->found) {
+				p->found = false;
+				printf("buttons: multiple EE0 channels for %s\n", p->name);
+				return;
+			}
+		}
 		if (!p->found || owner == arb.system) {
 			p->found = true;
 			p->channel = (uint16_t)n;
@@ -228,6 +240,9 @@ static struct button {
 } power = { .name = "power", .record = HAKIOS_BUTTON_LOCK },
     volume_up = { .name = "volume up", .record = HAKIOS_BUTTON_VOLUME_UP },
     volume_down = { .name = "volume down", .record = HAKIOS_BUTTON_VOLUME_DOWN };
+
+/* Keep debounce state, release recovery and HID events attached to the logical key. */
+static struct button *resin_key = &volume_down, *gpio_key = &volume_up;
 
 /* "12.345 s (08:13:05.918 UTC)": since boot as in the log's own stamps, and as the daemons' lines have it */
 static void
@@ -356,32 +371,32 @@ buttons_poll(void)
 	const char *problem;
 	uint8_t status;
 
-	if (power.usable || volume_down.usable) {
+	if (power.usable || resin_key->usable) {
 		problem = spmi_read(&pon, REG_RT_STATUS, &status, 1);
 		if (problem == NULL) {
 			pon.unread = 0;
 			button_look(&power, status & pon_kpdpwr);
-			button_look(&volume_down, status & pon_resin);
+			button_look(resin_key, status & pon_resin);
 		} else {
 			pon.unread += pon.unread < LET_GO_LOOKS;
 			button_unread(&pon, &power);
-			button_unread(&pon, &volume_down);
+			button_unread(&pon, resin_key);
 			if (said < 8) {
 				said++;
 				printf("buttons: reading %s: %s\n", pon.name, problem);
 			}
 		}
 	}
-	if (volume_up.usable && volume_up_tlmm != 0) {
-		button_look(&volume_up, !gpio_get(volume_up_tlmm));
-	} else if (volume_up.usable) {
+	if (gpio_key->usable && volume_up_tlmm != 0) {
+		button_look(gpio_key, !gpio_get(volume_up_tlmm));
+	} else if (gpio_key->usable) {
 		problem = spmi_read(&pin, REG_RT_STATUS, &status, 1);
 		if (problem == NULL) {
 			pin.unread = 0;
-			button_look(&volume_up, !(status & GPIO_LEVEL));
+			button_look(gpio_key, !(status & GPIO_LEVEL));
 		} else {
 			pin.unread += pin.unread < LET_GO_LOOKS;
-			button_unread(&pin, &volume_up);
+			button_unread(&pin, gpio_key);
 			if (said < 8) {
 				said++;
 				printf("buttons: reading %s: %s\n", pin.name, problem);
@@ -427,6 +442,9 @@ pon_identify(void)
 	if (!identify(&pon, PON_TYPE, PON_SUBTYPE_PRIMARY, PON_SUBTYPE_GEN3_HLOS, &subtype)) {
 		return false;
 	}
+	if (strict_v8 && subtype != PON_SUBTYPE_GEN3_HLOS) {
+		return false;
+	}
 	if (subtype == PON_SUBTYPE_GEN3_HLOS) {
 		pon_kpdpwr = PON_GEN3_KPDPWR, pon_resin = PON_GEN3_RESIN;
 	} else if (subtype == PON_SUBTYPE_PRIMARY || subtype == PON_SUBTYPE_GEN2_PRIMARY) {
@@ -439,9 +457,9 @@ pon_identify(void)
 		printf("buttons: ... a power-on block of subtype %#x, which has no keys this driver reads: left alone\n", subtype);
 		return false;
 	}
-	printf("buttons: ... a power-on block of %s: power in bit %u of its status, volume down in bit %u\n",
+	printf("buttons: ... a power-on block of %s: power in bit %u of its status, %s in bit %u\n",
 	    subtype == PON_SUBTYPE_GEN3_HLOS ? "generation 3" : "before generation 3", (unsigned)__builtin_ctz(pon_kpdpwr),
-	    (unsigned)__builtin_ctz(pon_resin));
+	    resin_key->name, (unsigned)__builtin_ctz(pon_resin));
 	return true;
 }
 
@@ -462,16 +480,16 @@ pon_inputs(void)
 		printf("buttons: %s: %s\n", pon.name, problem);
 		return;
 	}
-	printf("buttons: power-on block: status %#x (power %s, volume down %s); interrupts: edge %#x, high %#x, low %#x, "
+	printf("buttons: power-on block: status %#x (power %s, %s %s); interrupts: edge %#x, high %#x, low %#x, "
 	    "enabled %#x, latched %#x, pending %#x\n", r[0], (r[0] & pon_kpdpwr) ? "HELD" : "released",
-	    (r[0] & pon_resin) ? "HELD" : "released", r[REG_INT_SET_TYPE - REG_RT_STATUS], r[REG_INT_POLARITY_HIGH - REG_RT_STATUS],
+	    resin_key->name, (r[0] & pon_resin) ? "HELD" : "released", r[REG_INT_SET_TYPE - REG_RT_STATUS], r[REG_INT_POLARITY_HIGH - REG_RT_STATUS],
 	    r[REG_INT_POLARITY_LOW - REG_RT_STATUS], r[REG_INT_ENABLED - REG_RT_STATUS], more[0], more[1]);
-	power.usable = volume_down.usable = true;
+	power.usable = resin_key->usable = true;
 	power.last = r[0] & pon_kpdpwr;
-	volume_down.last = r[0] & pon_resin;
+	resin_key->last = r[0] & pon_resin;
 }
 
-/* Step 4 for the pin: it is volume up only if it is an input with a pull-up, and switched on. */
+/* Step 4 for the pin: accept the key only if it is an input with a pull-up, and switched on. */
 static void
 pin_input(void)
 {
@@ -491,18 +509,18 @@ pin_input(void)
 	}
 	mode = c[0] & 3;
 	pull = c[GPIO_REG_PULL - GPIO_REG_MODE] & 7;
-	printf("buttons: volume up's pin: mode %u (%s), supply %u, pull %u (%s), %s; registers 0x40.. = %02x %02x %02x %02x %02x %02x "
+	printf("buttons: GPIO: mode %u (%s), supply %u, pull %u (%s), %s; registers 0x40.. = %02x %02x %02x %02x %02x %02x "
 	    "%02x %02x; level %s\n", mode, mode == 0 ? "input" : mode == 1 ? "output" : mode == 2 ? "input and output" : "analog",
 	    c[GPIO_REG_SUPPLY - GPIO_REG_MODE] & 7, pull, pull < 4 ? "up" : pull == 4 ? "down" : "none",
 	    (c[GPIO_REG_ENABLE - GPIO_REG_MODE] & 0x80) ? "enabled" : "DISABLED", c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7],
 	    (status & GPIO_LEVEL) ? "high (released)" : "LOW (held)");
 	if (mode != 0 || pull >= 4 || !(c[GPIO_REG_ENABLE - GPIO_REG_MODE] & 0x80)) {
-		printf("buttons: volume up's pin is not an enabled input with a pull-up. Making it one is a write to the PMIC, "
-		    "which this driver does not do: volume up is left alone\n");
+		printf("buttons: GPIO is not an enabled input with a pull-up. Making it one is a write to the PMIC, "
+		    "which this driver does not do: GPIO key is left alone\n");
 		return;
 	}
-	volume_up.usable = true;
-	volume_up.last = !(status & GPIO_LEVEL);
+	gpio_key->usable = true;
+	gpio_key->last = !(status & GPIO_LEVEL);
 }
 
 static void
@@ -526,7 +544,7 @@ buttons_thread(void *parameter, __unused wait_result_t result)
 	    board->spmi.observer);
 	known = hakios_spmi_map(&arb);
 	printf("buttons: PMIC arbiter version %#x, %u channels\n", arb.version, arb.channels);
-	if (!known) {
+	if (!known || (strict_v8 && (!arb.map || arb.version >= 0x90000000U || arb.system != 0))) {
 		printf("buttons: this driver knows versions 5, 7 and 8 of the arbiter only: no buttons\n");
 		goto out;
 	}
@@ -539,7 +557,7 @@ buttons_thread(void *parameter, __unused wait_result_t result)
 	if (volume_up_tlmm == 0) {
 		find_channel(&pin);
 	}
-	if (steps < 3) {
+	if (steps < 3 || (strict_v8 && (!pon.found || !pin.found))) {
 		goto out;
 	}
 
@@ -562,7 +580,7 @@ buttons_thread(void *parameter, __unused wait_result_t result)
 		printf("buttons: volume up is pin %u of the SoC: config %#x, level %s\n", volume_up_tlmm, rd(GPIO_CFG(volume_up_tlmm)),
 		    volume_up.last ? "LOW (held)" : "high (released)");
 	}
-	if (!power.usable && !volume_up.usable) {
+	if (!power.usable && !gpio_key->usable) {
 		printf("buttons: nothing that can be read: no buttons\n");
 		goto out;
 	}
@@ -626,7 +644,7 @@ hakios_buttons_init(void)
 	if (!PE_parse_boot_argn("buttons", &enabled, sizeof(enabled))) {
 		uint32_t touch_screen = 0;
 
-		enabled = PE_parse_boot_argn("touchscreen", &touch_screen, sizeof(touch_screen)) && touch_screen != 0;
+		enabled = board && !board->buttons.volume_down && PE_parse_boot_argn("touchscreen", &touch_screen, sizeof(touch_screen)) && touch_screen != 0;
 	}
 	if (!enabled) {
 		return;
@@ -635,13 +653,20 @@ hakios_buttons_init(void)
 		printf("buttons: disabled: this board's board.dts lists no \"buttons-pmic\"\n");
 		return;
 	}
-	if (board->spmi.core == 0 || board->buttons.pon == 0 || (board->buttons.volume_up == 0 && board->buttons.volume_up_tlmm == 0)) {
+	if (board->spmi.core == 0 || board->buttons.pon == 0 || (board->buttons.volume_up == 0 && board->buttons.volume_down == 0 && board->buttons.volume_up_tlmm == 0)) {
 		printf("buttons: disabled: no spmi { } in the SoC file or no buttons { } in the board file\n");
 		return;
 	}
 	/* buttons_thread still checks the arbiter's version and that each peripheral is of the kind taken for. */
 	pon.id = board->buttons.pon;
 	pin.id = board->buttons.volume_up;
+	if (board->buttons.volume_down != 0) {
+		resin_key = &volume_up;
+		gpio_key = &volume_down;
+		pin.id = board->buttons.volume_down;
+		pin.name = "volume down's GPIO";
+	}
+	strict_v8 = hakios_board_named("fairlady");
 	if (board->buttons.volume_up_tlmm != 0 && board->pins.tlmm != 0) {
 		volume_up_tlmm = board->buttons.volume_up_tlmm;
 		tlmm = ml_io_map(board->pins.tlmm, TLMM_SIZE);

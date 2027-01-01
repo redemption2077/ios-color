@@ -501,7 +501,10 @@ class Check(Sandbox):
                 ('/ {\n\tbuttons {\n\t\tpon = <0x013>;\n\t\tvolume-up = <0x8d00>;\n\t};\n};\n', 'SPMI slave << 8'),
                 ('/ {\n\tbuttons {\n\t\tpon = <0x100>;\n\t\tvolume-up = <0x18d>;\n\t};\n};\n', 'SPMI slave << 8'),
                 ('/ {\n\tbuttons {\n\t\tpon = <0x18d>;\n\t\tvolume-up = <0x18d>;\n\t};\n};\n', 'two peripherals'),
-                ('/ {\n\tbuttons {\n\t\tpon = <0x013>;\n\t};\n};\n', '"volume-up" is missing')):
+                ('/ {\n\tbuttons {\n\t\tpon = <0x013>;\n\t\tvolume-down = <0x18d>;\n\t};\n};\n', None),
+                ('/ {\n\tbuttons {\n\t\tpon = <0x013>;\n\t\tvolume-down = <0x013>;\n\t};\n};\n', 'two peripherals'),
+                ('/ {\n\tbuttons {\n\t\tpon = <0x013>;\n\t\tvolume-up = <0x18c>;\n\t\tvolume-down = <0x18d>;\n\t};\n};\n', 'specify one GPIO'),
+                ('/ {\n\tbuttons {\n\t\tpon = <0x013>;\n\t};\n};\n', 'specify one GPIO')):
             with self.subTest(section=section):
                 path.write_text(listed + section)
                 if reason is None:
@@ -2115,12 +2118,16 @@ class Repository(unittest.TestCase):
                 self.assertIn(f'| `{argument}` ', reference, f'{feature}: Documentation/boot-args.md has no {argument}=')
         self.assertEqual(sorted(set(boards.FEATURE_BOOTARGS) - {name for _, name in boards.feature_bits()}), [])
 
-    def test_the_repository_names_no_phone(self):
-        # phones are device packages, kept on the devices branch: what the repository tracks under
-        # arch/arm64/boot/dts/ is the emulator's board and the templates
-        import files                    # (tools/, on the path: git's list, or a release's)
+    def test_the_published_board_packages(self):
+        # ios-hyper ships these device sources. Local extractions must stay out.
+        import files
         tracked = files.listed(['arch/arm64/boot/dts'], root=ROOT)
-        self.assertEqual(sorted({name.split('/')[4] for name in tracked}), ['README.md', '_template', 'qemu-virt'])
+        devices = {'fairlady', 'popsicle', 'pandora'}
+        self.assertEqual({name.split('/')[4] for name in tracked},
+                         devices | {'README.md', '_template', 'qemu-virt'})
+        for name in devices:
+            for source in ('board.dts', 'soc.dtsi', 'README.md'):
+                self.assertIn(f'arch/arm64/boot/dts/{name}/{source}', tracked)
 
     def test_the_tests_phones_are_valid_packages(self):
         boards.MORE_DEVICES.append(ROOT / 'workbench/devices')

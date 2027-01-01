@@ -62,3 +62,26 @@ qemu-kernel.log
 /components/files/doc_pages.h
 /components/audiotune/audiotune_files.h
 /userland/userland/obj/
+
+# OnePlus 15T local dependencies and device-specific inputs
+!/arch/arm64/boot/dts/fairlady/
+/upstream
+/.cache
+/.tools
+/.venv
+/private
+# Local firmware pulls, boot images and debug traces
+*.img
+*.img.gz
+*.im4p
+*.dmg
+*.aea
+*.fd
+*.a2s
+*.log
+*.obj.tmp
+/phone/
+/coloros/
+/ios-hyper-phone/
+/ios-hyper-backup/
+/evidence/

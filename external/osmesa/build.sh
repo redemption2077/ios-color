@@ -21,7 +21,14 @@ set -euo pipefail
 # shellcheck source=../lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 HERE=$EXT_DIR/osmesa
-ext_need llvm sdk curl bison flex python3
+ext_archive_tools
+ext_need sdk curl bison flex python3
+if [ "$(uname -s)" = Darwin ]; then
+	LLVM=$(dirname "$(/usr/bin/xcrun --find clang)")
+	STRIP=$LLVM/strip
+else
+	STRIP=$LLVM/llvm-strip
+fi
 [ -x "$DARWIN_LD" ] || ext_die "no ld64 at $DARWIN_LD (theos' toolchain, or DARWIN_LD=FILE)"
 CCTOOLS=$(dirname "$DARWIN_LD")
 VERSION=25.0.7
@@ -34,7 +41,9 @@ ext_file https://github.com/KhronosGroup/MoltenVK/archive/refs/tags/v1.2.11.tar.
 	bfa115e283831e52d70ee5e13adf4d152de8f0045996cf2a33f0ac541be238b1 "$EXT/MoltenVK-1.2.11.tar.gz"
 if [ ! -f moltenvk/include/MoltenVK/mvk_vulkan.h ]; then
 	rm -rf moltenvk; mkdir -p moltenvk/include/MoltenVK
-	tar xzf "$EXT/MoltenVK-1.2.11.tar.gz" -C moltenvk --strip-components=4 --wildcards 'MoltenVK-1.2.11/MoltenVK/MoltenVK/API/*.h'
+	tar_args=()
+	[ "$(uname -s)" = Darwin ] || tar_args+=(--wildcards)
+	tar xzf "$EXT/MoltenVK-1.2.11.tar.gz" -C moltenvk --strip-components=4 ${tar_args[@]+"${tar_args[@]}"} 'MoltenVK-1.2.11/MoltenVK/MoltenVK/API/*.h'
 	mv moltenvk/*.h moltenvk/include/MoltenVK/
 fi
 # The sources: the archive's with mesa/*.patch on top, unpacked and patched again whenever a patch changes
@@ -42,7 +51,7 @@ PATCHES=$(cat "$HERE"/mesa/*.patch | sha256sum | cut -d' ' -f1)
 if [ ! -d mesa-$VERSION ] || [ "$(cat mesa-$VERSION/.hakios-patches 2>/dev/null)" != "$PATCHES" ]; then
 	rm -rf mesa-$VERSION build-*
 	tar xJf "$EXT/mesa-$VERSION.tar.xz"
-	for p in "$HERE"/mesa/*.patch; do patch -s --no-backup-if-mismatch -d mesa-$VERSION -p1 < "$p"; done
+	for p in "$HERE"/mesa/*.patch; do patch -s -d mesa-$VERSION -p1 < "$p"; done
 	echo "$PATCHES" > mesa-$VERSION/.hakios-patches
 fi
 rm -rf mesa-$VERSION/src/hakios-drm mesa-$VERSION/src/compiler/air
@@ -64,9 +73,9 @@ cat > cross.ini <<INI
 c = ['$B/bin/clang', '-arch', 'arm64', '-isysroot', '$SDK']
 cpp = ['$B/bin/clang++', '-arch', 'arm64', '-isysroot', '$SDK', '-fuse-cxa-atexit']
 objc = ['$B/bin/clang', '-arch', 'arm64', '-isysroot', '$SDK']
-ar = '$LLVM/llvm-ar'
-ranlib = '$LLVM/llvm-ranlib'
-strip = '$LLVM/llvm-strip'
+ar = '$EXT_AR'
+ranlib = '$EXT_RANLIB'
+strip = '$STRIP'
 pkg-config = 'false'
 
 [host_machine]
@@ -92,9 +101,9 @@ BUILD=build-softpipe-zink
 	-Dgallium-xa=disabled -Dlmsensors=disabled -Dbuild-tests=false \
 	-Dmoltenvk-dir="$B/moltenvk" -Dc_args="[$PLAT]" -Dcpp_args="[$PLAT]" -Dobjc_args="[$PLAT]" > meson-setup.log 2>&1 ||
 	{ tail -25 meson-setup.log; rm -rf $BUILD; ext_die "meson setup failed ($B/meson-setup.log)"; }
-ninja -C $BUILD > ninja.log 2>&1 || { grep -A12 FAILED ninja.log | head -40; ext_die "the build failed ($B/ninja.log)"; }
-"$LLVM/llvm-strip" -x -o out/libOSMesa.8.dylib $BUILD/src/gallium/targets/osmesa/libOSMesa.8.dylib
+ninja -j "${BUILD_JOBS:-6}" -C $BUILD > ninja.log 2>&1 || { grep -A12 FAILED ninja.log | head -40; ext_die "the build failed ($B/ninja.log)"; }
+"$STRIP" -x -o out/libOSMesa.8.dylib $BUILD/src/gallium/targets/osmesa/libOSMesa.8.dylib
 "$CCTOOLS/install_name_tool" -id /redwood/lib/libOSMesa.8.dylib out/libOSMesa.8.dylib
 "$CCTOOLS/nm" -gU out/libOSMesa.8.dylib | awk '$3 ~ /^_gl/ { print substr($3, 2) }' > out/exported-gl.txt
 cp mesa-$VERSION/src/mapi/glapi/registry/gl.xml out/gl.xml
-echo "  OSMesa: $B/out/libOSMesa.8.dylib, $(stat -c %s out/libOSMesa.8.dylib) bytes, $(wc -l < out/exported-gl.txt) gl* functions"
+echo "  OSMesa: $B/out/libOSMesa.8.dylib, $(wc -c < out/libOSMesa.8.dylib) bytes, $(wc -l < out/exported-gl.txt) gl* functions"

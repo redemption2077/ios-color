@@ -14,7 +14,7 @@ the two the same. What each key means is in `arch/arm64/boot/dts/_template/soc.d
 | `cpufreq-epss` | `cpufreq { }` | nothing | `cpufreq=1` |
 | `ddr-rpmh` | `rpmh { }` | nothing | `ddr=1 looks; ddr=2 with cpufreq=1 votes` |
 | `battery-uefi` | nothing | nothing | `battery=1` |
-| `buttons-pmic` | `spmi { }` | `buttons { }`: `pon`, `volume-up` | `buttons=1` |
+| `buttons-pmic` | `spmi { }` | `buttons { }`: `pon` | `buttons=1` |
 | `adsp` | `rpmh { }`; `ipc { }` | `adsp { }`: `firmware`, `memory`, `memory-size` | `adsp=1` |
 | `touch-goodix` | `pins { }`; `clocks { }`; `rpmh { }` | `touch { }`: `serial-engine`, `clocks`, `vote-register`, `votes`, `bus-pins`, `interrupt`, `reset`, `io-supply`, `analog-enable`, `vendor-pins`, `coordinates` | `touchscreen=1` |
 | `touch-ft3658u` | `pins { }`; `clocks { }`; `rpmh { }` | `touch { }`: `serial-engine`, `clocks`, `vote-register`, `votes`, `bus-pins`, `interrupt`, `reset`, `io-supply`, `analog-supply` | `touchscreen=1` |
@@ -33,6 +33,14 @@ the two the same. What each key means is in `arch/arm64/boot/dts/_template/soc.d
 | `imu-lsm6dso` | `pins { }` | `imu { }`: `sda`, `scl`, `interrupt`, `address`, `full-scale`, `mount` | `sensors=1 looks; sensors=2 follows the orientation` |
 | `imu-bmi160` | `pins { }` | `imu { }`: `sda`, `scl`, `interrupt`, `address`, `full-scale`, `mount` | `sensors=1 looks; sensors=2 follows the orientation` |
 | `touch-ft5x06` | `pins { }` | `touch-i2c { }`: `sda`, `scl`, `interrupt`, `reset`, `address`, `contacts`, `coordinates` | `touchscreen=-1 looks; touchscreen=1` |
+| `touch-s3910` | nothing | nothing | `syna=1 looks; touchscreen=1 (syna=3)` |
+| `gpu-gen8` | nothing | nothing | `gpu=1 (all phases, kept); gpu8=N one phase at a time` |
+| `modem-sm8850` | nothing | nothing | `mpss=1 (cell=1: with mobile data)` |
+| `rear-display` | nothing | nothing | `rear=1 (default: the rear panel off at boot + /dev/hakios-rear); rear=0 leaves it; rear_test=1 bands` |
+| `camera-sm8850` | nothing | nothing | `cam=5 (Darwin's cameras, as cam8=7); cam8=N one stage (1 looks ... 6 streams)` |
+| `haptic-cs40l26` | `pins { }` | `haptic { }`: `sda`, `scl`, `reset`, `interrupt`, `f0-calibration` | `haptic=1 looks; haptic=2 out of reset, read; haptic=4 one ROM effect; haptic=5 the motor for Darwin` |
+| `wifi-peach` | nothing | nothing | `nw=1 (en0 and Darwin's Wi-Fi, 16.5's -WiFi set); pcie=N the PCIe steps one by one` |
+| `haptic-pmih010x` | `spmi { }`: `channels` | nothing | `haptic=1 looks; haptic=4 one tap and one vibration; haptic=5 the motor for Darwin` |
 
 The brightness (`backlight { }`), the thermal floors (`thermal { }`), the PMIC's clock (`rtc { }`, which
 needs `spmi { }` in the SoC file) and the partition that may be written (`storage { }`) are not

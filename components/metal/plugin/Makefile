@@ -113,11 +113,18 @@ IOS_CXXFLAGS += -DHAKIOS_METAL_CACHE_BUILD='"$(IOS_CACHE_BUILD)"'
 endif
 endif
 
-out/ios/libhakios-metal.a: $(CORE) src/fake_gpu.cpp src/iokit_transport.cpp $(wildcard include/hakios-metal/*.hpp)
+IOS_TRANSPORT = src/iokit_transport.cpp
+ifeq ($(DEVICE_ONLY),1)
+IOS_CXXFLAGS += -DHAKIOS_DEVICE_ONLY
+else
+IOS_TRANSPORT += src/fake_gpu.cpp
+endif
+
+out/ios/libhakios-metal.a: $(CORE) $(IOS_TRANSPORT) $(wildcard include/hakios-metal/*.hpp)
 	@mkdir -p out/ios/obj
-	cd out/ios/obj && for f in $(CORE) src/fake_gpu.cpp src/iokit_transport.cpp; do \
+	cd out/ios/obj && for f in $(CORE) $(IOS_TRANSPORT); do \
 		$(IOS_CXX) $(IOS_CXXFLAGS) -I../../../include -c ../../../$$f || exit 1; done
-	rm -f $@ && $(IOS_AR) $@ out/ios/obj/*.o
+	rm -f $@ && $(IOS_AR) $@ $(patsubst src/%.cpp,out/ios/obj/%.o,$(CORE) $(IOS_TRANSPORT))
 
 # (and the front end's archive, as the host tests: a probe linked before the front end changed tests the old one)
 out/ios/hakios-metal-probe: tools/probe.cpp out/ios/libhakios-metal.a $(wildcard tests/fixtures/*.hpp) \

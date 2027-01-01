@@ -13,6 +13,9 @@
  */
 #include <mach/mach_types.h>
 #include <machine/atomic.h>
+#ifndef HAKIOS_KCONFIG_H
+#include "../../bsd/dev/board/kconfig.h"
+#endif
 #include <kern/cpu_number.h>
 #include <kern/debug.h>
 #include <kern/startup.h>
@@ -23,6 +26,7 @@
 #include <arm/machine_routines.h>
 #include <arm64/psci_smp.h>
 #include <arm64/proc_reg.h>
+#include <Fairlady/AddressSpace.h>
 #include <pexpert/pexpert.h>
 #include <pexpert/arm64/board_config.h>
 #include <vm/vm_page.h>
@@ -89,7 +93,11 @@ char     loader_log[LOADER_LOG_SIZE] __attribute__((aligned(64)));
 uint32_t loader_log_len;
 static bool     loader_return_entered;
 
-/* One L1 table and one L2 table are enough to map a single 2 MB block. */
+/* One 2 MiB block. Early boot starts at L1. After the arm64e address
+ * space switch the very same block needs an L0 entry above it. */
+#if PLZ_USER_L0
+static uint64_t loader_l0[512] __attribute__((aligned(4096)));
+#endif
 static uint64_t loader_l1[512] __attribute__((aligned(4096)));
 static uint64_t loader_l2[512] __attribute__((aligned(4096)));
 
@@ -548,22 +556,35 @@ loader_jump(uint64_t reason, uint64_t code)
 
 	tcr = __builtin_arm_rsr64("TCR_EL1");
 	t0sz = tcr & 0x3f;
-	/* The TTBR0 walk must start at L1 (1 GB per entry) and reach the stub. */
+	/* Keep both the early checkpoint and post-pmap return paths valid. */
+	uint64_t *root = loader_l1;
+#if PLZ_USER_L0
+	if (t0sz == PLZ_USER_T0SZ && (stub >> 39) == 0) {
+		root = loader_l0;
+		loader_l0[0] = static_kvtophys(loader_l1) | ARM_TTE_TYPE_TABLE | ARM_TTE_VALID;
+		__asm__ volatile ("dc cvac, %0" : : "r"(loader_l0) : "memory");
+	} else
+#endif
 	if (t0sz < 25 || t0sz > 33 || (stub >> (64 - t0sz)) != 0) {
 		return;
 	}
 	loader_return_entered = true;
 #if defined(GENERIC_GIC_V3_IRQ)
-	gic_v3_irq_quiesce();
-	/*
-	 * With a core of its own (bootcpu=) the kernel does not go back into the loader's code on
-	 * this processor: the stub leaves the log where the loader's core finds it and has the
-	 * firmware switch this one off. It must go as the other cores do (psci_smp_cpu_off()), with
-	 * nothing pending: after a panic the "stop" signal and the timer are.
-	 */
-	if (PE_parse_boot_argn("bootcpu", &own_core, sizeof(own_core))) {
-		__builtin_arm_wsr64("CNTV_CTL_EL0", CNTV_CTL_EL0_IMASKED);
-		gic_v3_irq_cpu_shutdown();
+	/* CP30/31/32/4/5 are before PE_init_platform(FALSE). On those
+	 * returns PE_boot_args() would try to parse CommandLine at 0x6c.
+	 * No kernel GIC has been initialized at that point either. */
+	if (PE_state.bootArgs != NULL) {
+		gic_v3_irq_quiesce();
+		/*
+		 * With a core of its own (bootcpu=) the kernel does not go back into the loader's code on
+		 * this processor: the stub leaves the log where the loader's core finds it and has the
+		 * firmware switch this one off. It must go as the other cores do (psci_smp_cpu_off()), with
+		 * nothing pending: after a panic the "stop" signal and the timer are.
+		 */
+		if (PE_parse_boot_argn("bootcpu", &own_core, sizeof(own_core))) {
+			__builtin_arm_wsr64("CNTV_CTL_EL0", CNTV_CTL_EL0_IMASKED);
+			gic_v3_irq_cpu_shutdown();
+		}
 	}
 #endif
 
@@ -571,6 +592,10 @@ loader_jump(uint64_t reason, uint64_t code)
 	loader_l2[(stub >> 21) & 0x1ff] = (stub & ~0x1fffffULL) | ARM_TTE_VALID | ARM_TTE_TYPE_BLOCK |
 	    ARM_TTE_BLOCK_AF | ARM_TTE_BLOCK_SH(SH_OUTER_MEMORY) | ARM_TTE_BLOCK_AP(AP_RWNA) |
 	    ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_WRITEBACK);
+	__asm__ volatile ("dc cvac, %0\n"
+	                  "dc cvac, %1\n"
+	                  "dsb ishst" : : "r"(&loader_l1[stub >> 30]),
+	                  "r"(&loader_l2[(stub >> 21) & 0x1ff]) : "memory");
 
 	/*
 	 * The stub turns the MMU off, and on real hardware dirty cache lines do
@@ -592,7 +617,7 @@ loader_jump(uint64_t reason, uint64_t code)
 	__asm__ volatile ("dc cvac, %0" : : "r" ((uintptr_t)loader_sound + 16) : "memory");
 	__asm__ volatile ("dsb sy" ::: "memory");
 
-	register uint64_t r_ttbr0 __asm__("x0") = static_kvtophys(loader_l1);
+	register uint64_t r_ttbr0 __asm__("x0") = static_kvtophys(root);
 	register uint64_t r_log __asm__("x2") = static_kvtophys(loader_log);
 	register uint64_t r_len __asm__("x3") = loader_log_len;
 	register uint64_t r_tcr __asm__("x4") = tcr;
@@ -755,8 +780,13 @@ loader_checkpoint(uint64_t n)
 {
 	loader_live.crumb = n;
 	__asm__ volatile ("dsb sy" ::: "memory");
-	if (loader_stub_slot[2] == n) {
+	if (n != 0 && loader_stub_slot[2] == n) {
 		loader_jump(2, n);
+		/* A requested stop must not fall through into a full boot if the
+		 * return mapping is unusable. */
+		for (;;) {
+			__asm__ volatile ("wfe");
+		}
 	}
 }
 
@@ -916,14 +946,19 @@ STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, loader_return_timer_init);
  * end the run ("bench stop") by setting loader_live.stop. Look once a second.
  */
 static thread_call_t loader_stop_call;
+extern bool hakios_plz_thermal_stop(void);
 
 static void
 loader_stop_poll(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 {
 	uint64_t deadline;
 
-	if (loader_live.stop) {
-		static const char banner[] = "\n--- the host asked for the end of the run: back to the loader ---\n";
+	/* Only armed after the fairlady driver receives the validated TSENS
+	 * handoff. Use the same orderly quiesce path as a requested stop. */
+	bool thermal = hakios_plz_thermal_stop();
+	if (loader_live.stop || thermal) {
+		const char *banner = thermal ? "\n--- PLZ110: TSENS stop requested ---\n" :
+		    "\n--- the host asked for the end of the run: back to the loader ---\n";
 		for (const char *c = banner; *c; c++) {
 			loader_log_putc(*c);
 		}
@@ -1071,7 +1106,7 @@ hv_wdt_pet(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 	} else {
 		memory_short();
 	}
-#if HAS_STD_PAC
+#if HAS_STD_PAC && !CONFIG_FAIRLADY_PHONE
 	if (loader_live.heartbeat == 1) {
 		extern void hk_ib_report(const char *where);
 		hk_ib_report("first heartbeat");

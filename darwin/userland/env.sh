@@ -42,7 +42,13 @@ SDK=${DARWIN_SDK:-$THEOS/sdks/iPhoneOS16.5.sdk}   # (DARWIN_SDK: another place o
 # (pac_strip below), as Documentation/darwin26-boot.md found to load (there is no PAC to take out of arm64 code)
 DARWIN_LD=${DARWIN_LD:-$THEOS/toolchain/linux/iphone/bin/ld}
 # shellcheck disable=SC2034  # for the scripts that source this file
-if [ -x "$DARWIN_LD" ]; then
+if [ "${NATIVE_ARM64E:-0}" = 1 ]; then
+	# PLZ110 boots the original 24A437 cache with an arm64e kernel. Keep
+	# authenticated calls and chained fixups in our code too.
+	[ -x "$DARWIN_LD" ] || { echo "native arm64e needs Apple's ld64" >&2; exit 1; }
+	DYN="xnu-clang -target arm64e-apple-ios16.0 -isysroot $SDK -O1 --ld-path=$DARWIN_LD -Wl,-adhoc_codesign"
+	DARWIN_LLD=0
+elif [ -x "$DARWIN_LD" ]; then
 	DYN="xnu-clang -arch arm64e -isysroot $SDK -O1 -mios-version-min=16.0 --ld-path=$DARWIN_LD"
 	DARWIN_LLD=0
 else
@@ -52,9 +58,10 @@ else
 	DARWIN_LLD=1
 fi
 export IOS OBJ BOARD LDID US SDK
+if [ "$BOARD" = fairlady ]; then DYN="$DYN -DHAKIOS_COLOROS=1"; fi
 # pacstrip (arch/arm64/tools/pacstrip.c): made here when it is missing or older than its source
 PACSTRIP=$IOS_REPO/arch/arm64/tools/pacstrip
-if [ ! -x "$PACSTRIP" ] || [ "$IOS_REPO/arch/arm64/tools/pacstrip.c" -nt "$PACSTRIP" ]; then
+if [ "${NATIVE_ARM64E:-0}" != 1 ] && { [ ! -x "$PACSTRIP" ] || [ "$IOS_REPO/arch/arm64/tools/pacstrip.c" -nt "$PACSTRIP" ]; }; then
 	PACSTRIP_CFLAGS=()
 	PACSTRIP_LDFLAGS=()
 	if [ "$(uname -s)" = Darwin ]; then
@@ -72,6 +79,10 @@ fi
 # refuses it (a file that is not arm64e), where "pacstrip ... && mv" let it through as it was
 pac_strip() {
 	local out=${2:-$1.strip}
+	if [ "${NATIVE_ARM64E:-0}" = 1 ]; then
+		if [ -n "${2:-}" ]; then cp "$1" "$out"; fi
+		return 0
+	fi
 	# (linked by ld64.lld: the arm64 file's CPU subtype made arm64e with its pointer authentication ABI, 0x80000002)
 	[ "$DARWIN_LLD" = 0 ] || python3 -c '
 import struct, sys

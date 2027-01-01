@@ -15,6 +15,7 @@
  * kernel's __DATA, in a section of its own so that no symbols are needed to find it.
  */
 
+#if !defined(FAIRLADY_C25)
 static uint64_t
 pac_mix64(uint64_t *state)
 {
@@ -24,6 +25,7 @@ pac_mix64(uint64_t *state)
 	z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
 	return z ^ (z >> 31);
 }
+#endif
 
 /* ptrauth_sign_unauthenticated(value, key, modifier), key as in the fixup: 0 IA, 1 IB, 2 DA, 3 DB */
 static uint64_t
@@ -212,6 +214,9 @@ pac_sign_chain(const struct segment_command_64 *sg, uint64_t off, uint64_t imgba
  * to the kernel through its __pac_keys section.  A kernel without that section -- an arm64 one, or
  * one that does not authenticate pointers -- is left alone.
  */
+#if defined(FAIRLADY_C25)
+static int plz_native_ready;
+#endif
 static void
 kernel_pac_setup(const uint8_t *file, uint32_t file_size, const struct mach_header_64 *mh, uint64_t slide, uint64_t kern_lo,
     uint64_t kern_hi)
@@ -222,6 +227,9 @@ kernel_pac_setup(const uint8_t *file, uint32_t file_size, const struct mach_head
 	uint64_t keys_pa = 0;
 	uint64_t imgbase;
 
+#if defined(FAIRLADY_C25)
+	plz_native_ready = 0;
+#endif
 	if (text == NULL) {
 		print("pac: no __TEXT segment\n");
 		return;
@@ -264,6 +272,15 @@ kernel_pac_setup(const uint8_t *file, uint32_t file_size, const struct mach_head
 	 * started took that run's new keys from __pac_keys: the first signed pointer one of them authenticated faulted, and
 	 * a second kernel in one session died at once, every time.
 	 */
+#if defined(FAIRLADY_C25)
+	/* One kernel per cold boot. Fill its dedicated section directly and
+	 * never log key values or retain a second set in the PE application. */
+	uint64_t *keys = (uint64_t *)(uintptr_t)keys_pa;
+	if (!fixups || !plz_random_bytes(keys, 80)) {
+		print("STOP: native fixups or hardware randomness unavailable\n");
+		return;
+	}
+#else
 	static uint64_t keys[10];
 	static int keys_made;
 
@@ -280,6 +297,7 @@ kernel_pac_setup(const uint8_t *file, uint32_t file_size, const struct mach_head
 		print("pac: the keys of this session's first run, again (a core keeps the first it was given)\n");
 	}
 	memcpy((void *)(uintptr_t)keys_pa, keys, sizeof(keys));
+#endif
 	g_probe_keys_pa = keys_pa;      /* hakios: let the core-200 probe read the same block */
 	pac_program_keys(keys);
 	uint64_t sctlr_before, sctlr_after;
@@ -305,7 +323,7 @@ kernel_pac_setup(const uint8_t *file, uint32_t file_size, const struct mach_head
 		uint32_t seg_count;
 		const uint32_t *seg_info;
 
-		if (hdr->starts_offset > fixups->datasize - 4) {
+		if (hdr->fixups_version || hdr->starts_offset > fixups->datasize - 4) {
 			print("pac: the fixups' starts are past their end: not signing\n");
 			return;
 		}
@@ -330,11 +348,13 @@ kernel_pac_setup(const uint8_t *file, uint32_t file_size, const struct mach_head
 			if (seg_info[si] > (uint32_t)(data_end - starts) || (uint64_t)(data_end - (const uint8_t *)cs) < sizeof(*cs) ||
 			    (uint64_t)cs->page_count * 2 > (uint64_t)(data_end - (const uint8_t *)cs->page_start)) {
 				print("pac: segment %u's fixups are not inside their data: not signed\n", si);
+				skipped++;
 				continue;
 			}
 			if (cs->pointer_format != CHAINED_PTR_ARM64E_KERNEL) {
 				print("pac: pointer format %u in segment %u: unsupported\n",
 				    cs->pointer_format, si);
+				skipped++;
 				continue;
 			}
 			const struct segment_command_64 *sg = NULL;
@@ -349,8 +369,13 @@ kernel_pac_setup(const uint8_t *file, uint32_t file_size, const struct mach_head
 				}
 			}
 			if (sg == NULL) {
+				skipped++;
 				continue;
 			}
+#if defined(FAIRLADY_C25)
+			if (cs->page_size != 4096 || cs->size > (uint32_t)(data_end - (const uint8_t *)cs) ||
+			    cs->size < offsetof(struct chained_starts_in_segment, page_start) + 2u * cs->page_count) return;
+#endif
 			for (uint16_t page = 0; page < cs->page_count; page++) {
 				uint16_t start = cs->page_start[page];
 				uint64_t base = (uint64_t)page * cs->page_size;
@@ -367,6 +392,7 @@ kernel_pac_setup(const uint8_t *file, uint32_t file_size, const struct mach_head
 						 * fixups' data, for a list with no last) */
 						uint64_t entry_end = (uint64_t)((const uint8_t *)&cs->page_start[idx] - (const uint8_t *)cs) + 2;
 						if (entry_end > cs->size || (const uint8_t *)&cs->page_start[idx] + 2 > data_end) {
+							skipped++;
 							break;
 						}
 						uint16_t e = cs->page_start[idx];
@@ -384,7 +410,16 @@ kernel_pac_setup(const uint8_t *file, uint32_t file_size, const struct mach_head
 			}
 		}
 	}
-	print("pac: keys IA %x %x IB %x %x GA %x %x\n", keys[0], keys[1], keys[2], keys[3], keys[8], keys[9]);
+#ifdef FAIRLADY_C25
+	/* The installed kernel changes with each build. Do not bind it to a
+	 * fixed fixup counts or persist key material in boot_a. */
+	plz_native_ready = fixups && !skipped && signed_count != 0 && rebased_count != 0;
+	print("arm64e fixups auth %u plain %u skipped %u\n", signed_count, rebased_count, skipped);
+	(void)tcr_before;
+	(void)tcr_after;
+	(void)sctlr_before;
+	(void)sctlr_after;
+#else
 	/*
 	 * hakios: PAC round-trip self-test on THIS hardware, with the kernel's keys + the exact IA
 	 * key and modifier the first failing kernel auth uses (static_if_init: blraa x8, #0x2abe).
@@ -422,8 +457,7 @@ kernel_pac_setup(const uint8_t *file, uint32_t file_size, const struct mach_head
 				mism++;
 			}
 		}
-		print("pac: KEYMEM mism=%d  mem0=%x mem1=%x (prog0=%x prog1=%x)\n",
-		    (uint64_t)mism, mem[0], mem[1], keys[0], keys[1]);
+		print("pac: KEYMEM mism=%d\n", (uint64_t)mism);
 	}
 	print("pac: keys made, %x pointers signed, %x rebased, %x skipped\n",
 	    (uint64_t)signed_count, (uint64_t)rebased_count, (uint64_t)skipped);
@@ -432,4 +466,5 @@ kernel_pac_setup(const uint8_t *file, uint32_t file_size, const struct mach_head
 		print("pac: WARNING %x fixups left unsigned: the kernel will fail to authenticate them\n",
 		    (uint64_t)skipped);
 	}
+#endif
 }

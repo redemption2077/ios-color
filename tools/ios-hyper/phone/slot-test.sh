@@ -101,5 +101,48 @@ done
 phone b a; refused "an old build into slot a" "only works in slot b" ios-hyper-setup.sh "$T/old.img"
 phone a b; run ios-hyper-setup.sh "$T/old.img"; check "an old build into slot b, as before" eval '[ $? = 0 ] && cmp -s "$T/old.img" "$BN/boot_b"'
 echo "slot=" > "$T/props"; refused "no slot said" "does not say which slot" ios-hyper-setup.sh "$T/new.img"
+# OnePlus C.25. Use the same file-backed slots. A stock hash mismatch
+# must stop before setup can enter the Xiaomi firmware-copy path.
+echo "--- OnePlus 15T, ColorOS on B"
+phone b a
+# shellcheck disable=SC2016
+stub getprop '. "$T/props"
+case "$1" in
+	ro.product.device) echo OP64DDL1 ;;
+	ro.product.model) echo PLZ110 ;;
+	ro.boot.prjname) echo 25821 ;;
+	ro.build.version.ota) echo PLZ110_11.C.25_1250_202612042338 ;;
+	ro.boot.vbmeta.device_state) echo unlocked ;;
+	ro.boot.slot_suffix) echo "$slot" ;;
+	sys.boot_completed) echo 1 ;;
+esac'
+# shellcheck disable=SC2016
+stub blockdev 'case "$1" in --getro) echo 0 ;; *) stat -c %s "$2" ;; esac'
+stub gsi_tool 'printf "installed\ndisabled\n"'
+# shellcheck disable=SC2016
+stub service 'case "$3" in
+	9) echo "$5" > "$T/active" ;;
+	1) echo "Result: Parcel(00000000 0000000$(cat "$T/active"))" ;;
+	2|6|7) echo "Result: Parcel(00000000 00000001)" ;;
+	4) echo "Result: Parcel(00000000 00000000)" ;;
+esac'
+cp "$T/new.img" "$BN/boot_a"
+refused "wrong menu label" "no fairlady menu" ios-hyper-switch.sh --no-reboot
+printf 'ios-hyper fairlady ' | dd of="$T/new.img" bs=1 seek=8388672 conv=notrunc 2>/dev/null
+cp "$T/new.img" "$BN/boot_a"
+digest=$(sha256sum "$T/new.img" | cut -c1-64)
+refused "no DSU" "disabled ios-hyper DSU" ios-hyper-switch.sh --no-reboot
+mkdir -p "$T/phone/metadata/gsi/dsu/ioshyper"
+echo ioshyper > "$T/phone/metadata/gsi/dsu/active"
+touch "$T/phone/metadata/gsi/dsu/ioshyper/complete"
+refused "no arbitrary boot images on B" "boot_b is not stock" ios-hyper-setup.sh "$T/new.img" "$digest"
+refused "no restore without a backup" "no image" ios-hyper-setup.sh --restore
+check "no automatic slot switch" eval '! service_ran && active b'
+refused "no Xiaomi restart shortcut" "boot menu" restart-to-ios.sh
+run ios-hyper-switch.sh --no-reboot
+check "explicit switch to A without restart" eval '[ $? = 0 ] && active a && untouched && [ ! -s "$T/log" ]'
+echo "slot=_a" > "$T/props"
+refused "never install from A" "running from B" ios-hyper-setup.sh --check "$T/new.img" "$digest"
+
 [ $bad = 0 ] && echo "slot-test.sh: all good"
 exit $bad

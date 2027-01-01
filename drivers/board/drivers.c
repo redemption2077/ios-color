@@ -31,6 +31,7 @@ extern void hakios_prof_start(void);            /* osfmk/arm64/prof.c */
 extern void hakios_rear_init(void);             /* bsd/dev/board/rear.c */
 extern void hakios_backlight_init(void);        /* bsd/dev/board/backlight.c */
 extern void hakios_thermal_init(void);          /* bsd/dev/board/thermal.c */
+extern bool hakios_plz_thermal_ready(void);
 extern void hakios_imu_init(void);              /* bsd/dev/board/imu.c */
 extern void hakios_haptic_pmih_init(void);      /* bsd/dev/board/haptic_pmih.c */
 extern void hakios_soccp_battery_init(void);    /* bsd/dev/board/soccp_battery.c */
@@ -40,6 +41,7 @@ extern void hakios_peach_init(void);            /* bsd/dev/board/nw.c */
 extern void hakios_cam8_init(void);             /* bsd/dev/board/camera_sm8850.c */
 extern void hakios_haptic_cs40l26_init(void);   /* bsd/dev/board/haptic_cs40l26.c */
 extern void hakios_ir_init(void);               /* bsd/dev/board/ir.c */
+extern void hakios_fairlady_touch_init(void);   /* bsd/dev/board/fairlady/touch_plz110.c */
 
 /* The touch screen: the driver of the controller this board has, if it lists one. */
 static void
@@ -89,6 +91,11 @@ hakios_drivers_init(void)
 	hakios_hid_init();             /* /dev/hakios-hid: the HID devices programs make (board/hid.c, MiniIOHIDResource.cpp) */
 	hakios_board_init();            /* which board this is and what it has, in the log (board/board.c) */
 
+	const bool fairlady = hakios_board_named("fairlady");
+	if (fairlady && !CONFIG_FAIRLADY_PHONE) {
+		return;
+	}
+
 	/* the processor */
 	if (CONFIG_QCOM_SCMI_PERF) {
 		hakios_scmi_perf_init();  /* firmware performance levels and limits */
@@ -101,7 +108,14 @@ hakios_drivers_init(void)
 	if (CONFIG_VIRTIO_INPUT) {
 		hakios_virtio_input_init();  /* boot-arg virtio_input=1: QEMU's pointer and keyboard */
 	}
-	touch_controller_init();        /* boot-arg touchscreen=1: the touch screen, by the driver of the controller the board lists */
+	if (fairlady) {
+		/* The screen's GPIO and power checks require valid, live TSENS.
+		 * The S3910 feeds the same /dev/hakios-touch as the PMIC buttons. */
+		hakios_thermal_init();
+		hakios_fairlady_touch_init();
+	} else {
+		touch_controller_init();        /* boot-arg touchscreen=1: the touch screen, by the driver of the controller the board lists */
+	}
 	if (CONFIG_TOUCH_GOODIX && hakios_board_has(HAKIOS_HAS_REAR_DISPLAY)) {
 		hakios_goodix_rear_init();  /* (2026-12-06) the rear screen's GT9615 (board/goodix.c): on by default, rear_touch=0 off */
 	}
@@ -127,7 +141,7 @@ hakios_drivers_init(void)
 	if (CONFIG_ADRENO_A6XX) {
 		hakios_adreno_init();  /* boot-arg adreno=N: the GPU */
 	}
-	if (CONFIG_ADRENO_GEN8 && hakios_board_has(HAKIOS_HAS_GPU_GEN8)) {
+	if (CONFIG_ADRENO_GEN8 && hakios_board_has(HAKIOS_HAS_GPU_GEN8) && (!fairlady || hakios_plz_thermal_ready())) {
 		hakios_gen8_init();     /* (popsicle) gpu=1: the Adreno 840v2 */
 	}
 	if (CONFIG_BACKLIGHT) {
@@ -136,7 +150,7 @@ hakios_drivers_init(void)
 	if (CONFIG_REAR_DISPLAY) {
 		hakios_rear_init();  /* (popsicle) rear=0 leaves it: the rear panel off at boot, /dev/hakios-rear for reard */
 	}
-	if (CONFIG_QCOM_THERMAL) {
+	if (CONFIG_QCOM_THERMAL && !fairlady) {
 		hakios_thermal_init();  /* boot-arg thermal=N: held back when hot, hw.thermal.* */
 	}
 
@@ -178,13 +192,15 @@ hakios_drivers_init(void)
 	if (CONFIG_TORCH) {
 		hakios_torch_init();  /* boot-arg torch=N: the flashlight */
 	}
-	hakios_vbat_init();  /* boot-arg vbat=1: popsicle's battery level from its voltage (after the buttons' SPMI lock exists) */
-	hakios_usbmux_init(); /* SM8850 DWC3 Apple Mode 1 (0x05AC:0x12A8) /dev/hakios-usbmux */
-	if (hakios_board_named("pandora")) {
-		hakios_soccp_battery_init();   /* boot-arg soccp=N: its battery as the charger's processor tells it (soccp_battery.c) */
-	} else {
-		hakios_soccp_init(); /* boot-arg soccp=1: popsicle's SoCCP GLINK/battmgr probe (opt-in) */
-		hakios_ir_init(); /* SM8850 QUP1 SE0 /dev/hakios-ir (lazy; disable via ir=0): popsicle's pins */
+	if (!fairlady) {
+		hakios_vbat_init();  /* boot-arg vbat=1: popsicle's battery level from its voltage (after the buttons' SPMI lock exists) */
+		hakios_usbmux_init(); /* SM8850 DWC3 Apple Mode 1 (0x05AC:0x12A8) /dev/hakios-usbmux */
+		if (hakios_board_named("pandora")) {
+			hakios_soccp_battery_init();   /* boot-arg soccp=N: its battery as the charger's processor tells it (soccp_battery.c) */
+		} else {
+			hakios_soccp_init(); /* boot-arg soccp=1: popsicle's SoCCP GLINK/battmgr probe (opt-in) */
+			hakios_ir_init(); /* SM8850 QUP1 SE0 /dev/hakios-ir (lazy; disable via ir=0): popsicle's pins */
+		}
 	}
 	if (CONFIG_CAMERA_SM7325) {
 		hakios_camera_init();  /* boot-arg cam=N: the cameras */

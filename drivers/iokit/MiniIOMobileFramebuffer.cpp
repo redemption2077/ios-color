@@ -3466,10 +3466,17 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
 		IOLockUnlock(fLock);
 		return kIOReturnSuccess;
 
-	case kFBMethodSupportedFrameInfo:               /* in: type; out: how many, and their tags: none */
+	case kFBMethodSupportedFrameInfo:
+		/* No optional trace keys. Legacy callers have one count
+		 * slot. 24A437 _kern_SupportedFrameInfo also reads a mask
+		 * from the second word unconditionally, alongside a 64-byte
+		 * key buffer. Fill both requested fields when available. */
 		if (args->scalarOutputCount >= 1) {
 			out[0] = 0;
-			args->scalarOutputCount = 1;
+			if (args->scalarOutputCount >= 2) {
+				out[1] = 0;
+				args->scalarOutputCount = 2;
+			}
 		}
 		if (args->structureOutput != NULL) {
 			bzero(args->structureOutput, args->structureOutputSize);

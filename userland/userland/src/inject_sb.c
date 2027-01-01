@@ -42,6 +42,9 @@
 #include <notify.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#if __has_feature(ptrauth_calls)
+#include <ptrauth.h>
+#endif
 #include <stdarg.h>
 #include <sys/stat.h>
 #include <stdbool.h>
@@ -132,6 +135,24 @@ extern const void *_dyld_get_shared_cache_range(size_t *length);
 #define CACHE_BASE 0x180000000UL                /* where the cache was built to be, before the slide */
 
 static uintptr_t slide;
+static size_t cache_length;
+
+/* A cache offset is not an IMP. On arm64e compare the *entire* value
+ * returned by the runtime to the ABI representation of the build's known
+ * function. Never turn the observed implementation into an unchecked
+ * address. The expected value is used only for equality, never for calls. */
+static bool
+cache_method_matches(IMP observed, uintptr_t expected)
+{
+	if (!observed || expected < CACHE_BASE || expected - CACHE_BASE >= cache_length || expected > UINTPTR_MAX - slide)
+		return false;
+	IMP wanted = (IMP)(expected + slide);
+#if __has_feature(ptrauth_calls)
+	wanted = ptrauth_sign_unauthenticated(wanted, ptrauth_key_function_pointer,
+	    ptrauth_function_pointer_type_discriminator(IMP));
+#endif
+	return observed == wanted;
+}
 
 /*
  * Replace -[CLASS SELECTOR] (or +[CLASS SELECTOR]: `kind` is that first character), whose code must now
@@ -150,9 +171,8 @@ replace_method_of_kind(char kind, const char *class_name, const char *selector, 
 	    class_getInstanceMethod(cls, sel_registerName(selector));
 	IMP original = method ? method_getImplementation(method) : NULL;
 
-	if (original == NULL || (uintptr_t)original != expected + slide) {
-		say("hakios: %c[%s %s]: found %#lx, expected %#lx; left alone\n", kind, class_name, selector,
-		    original ? (uintptr_t)original - slide : 0, expected);
+	if (!cache_method_matches(original, expected)) {
+		say("hakios: %c[%s %s]: implementation differs from %#lx; left alone\n", kind, class_name, selector, expected);
 		return false;
 	}
 	if (original_out != NULL) {
@@ -1476,6 +1496,7 @@ hakios_springboard_init(void)
 	 */
 	setvbuf(stdout, NULL, _IONBF, 0);
 	slide = (uintptr_t)_dyld_get_shared_cache_range(&length) - CACHE_BASE;
+	cache_length = length;
 	activation = replace_method("SBLockdownManager", "_setupActivationState", 0x1c4bc8dfcUL, (IMP)setup_activation_state,
 	    NULL);
 	_dyld_register_func_for_add_image(image_added);         /* Siri's orb, whose framework comes late */

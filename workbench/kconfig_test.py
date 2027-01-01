@@ -247,17 +247,24 @@ class Tree(unittest.TestCase):
         self.assertGreater(len(used), 20)
         self.assertTrue(used <= set(k.symbols), used - set(k.symbols))
         calls = set(re.findall(r'^\t(hakios_[a-z0-9_]+)\(\);', drivers, re.M))
-        self.assertEqual(calls, {'hakios_input_init', 'hakios_board_init', 'hakios_net_init', 'hakios_audio_init'},
+        self.assertEqual(calls, {'hakios_input_init', 'hakios_hid_init', 'hakios_board_init', 'hakios_net_init', 'hakios_audio_init'},
                          'started unasked: only what is not a choice')
 
     def test_each_fragment(self):
         k = kconfig.Kconfig()
         on = {}
-        for name in ('hakios', 'phone', 'qemu', 'bringup'):
+        for name in ('hakios', 'phone', 'qemu', 'bringup', 'fairlady'):
             values, warnings, _ = kconfig.configuration(k, [name])
             self.assertEqual(warnings, [], name)
             on[name] = {n for n, v in values.items() if v}
-        self.assertEqual(on['hakios'], set(k.symbols), 'hakios: every symbol')
+        plz = {'FAIRLADY_PHONE', 'FAIRLADY_S3910'}
+        self.assertEqual(on['hakios'], set(k.symbols) - plz)
+        for name in ('phone', 'qemu', 'bringup'):
+            self.assertTrue(plz.isdisjoint(on[name]), name)
+        self.assertTrue(plz | {'QCOM_UFS', 'QCOM_BUTTONS', 'QCOM_THERMAL',
+                               'ADRENO_GEN8', 'IOKIT_GPU'} <= on['fairlady'])
+        self.assertTrue({'BACKLIGHT', 'REAR_DISPLAY', 'WIFI_PEACH', 'TOUCH_SYNAPTICS',
+                         'BATTERY_FROM_LOADER', 'MODEM_SM8850'}.isdisjoint(on['fairlady']))
         self.assertNotIn('VIRTIO_BLK', on['phone'])
         self.assertNotIn('ADRENO_A6XX', on['qemu'])
         self.assertIn('VIRTIO_INPUT', on['qemu'])

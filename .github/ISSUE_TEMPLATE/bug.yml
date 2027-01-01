@@ -6,7 +6,18 @@ body:
     attributes:
       value: |
         Thank you for reporting it. Please do not attach anything personal (your Apple ID, keys, your phone's identity
-        seed in ~/.config/hakios/identity/, your Wi-Fi's name) and no files of Apple's, Xiaomi's or Qualcomm's.
+        seed, Wi-Fi name, serial numbers or raw logs). Keep IPSWs, device trees and vendor files private.
+  - type: dropdown
+    id: board
+    attributes:
+      label: Device
+      options:
+        - OnePlus 15T (fairlady, PLZ110)
+        - Xiaomi 17 Pro Max (popsicle)
+        - Xiaomi 17 Pro (pandora)
+        - Other or host-only
+    validations:
+      required: true
   - type: dropdown
     id: where
     attributes:
@@ -39,11 +50,11 @@ body:
     id: versions
     attributes:
       label: Versions
-      description: Your HyperOS version (Settings > About phone) and the ios-hyper commit you built (`git log --oneline -1`).
-      placeholder: "OS3.0.319.0.WPBCNXM, 1a2b3c4"
+      description: Your ColorOS or HyperOS version (Settings > About phone) and the ios-hyper commit you built (`git log --oneline -1`).
+      placeholder: "PLZ110 C.25, 1a2b3c4"
   - type: textarea
     id: log
     attributes:
-      label: The build's or the script's last lines
+      label: A short redacted log excerpt
       description: Paste the last lines it printed (check them first for anything personal).
       render: text

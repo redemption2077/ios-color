@@ -10,6 +10,12 @@ sed_inplace() {
 	if [ "$(uname -s)" = Darwin ]; then sed -i '' "$@"; else sed -i "$@"; fi
 }
 BUILD=${BUILD:-$(python3 -c "import plistlib, sys; print(plistlib.load(open(sys.argv[1], 'rb'))['ProductBuildVersion'])" "$IOS/BuildManifest.plist")}
+# Libraries loaded into both system and third-party processes need real
+# slices on a native arm64e system. The legacy arm64 build adds its slice later.
+APP_DYN=$DYN
+if [ "${NATIVE_ARM64E:-0}" = 1 ]; then
+	APP_DYN="xnu-clang -arch arm64 -arch arm64e -isysroot $SDK -mios-version-min=16.0 -O1 --ld-path=$DARWIN_LD"
+fi
 O=$OBJ
 mkdir -p "$O" "$O/src"
 cp "$US"/src/*.c "$O/src/"
@@ -153,7 +159,7 @@ $DYN -dynamiclib -install_name /hakios/lib/libhakios-gallerytrace.dylib -framewo
 $DYN -dynamiclib -install_name /hakios/lib/libhakios-snapformat.dylib -framework CoreFoundation -lobjc -o "$O/libhakios-snapformat.dylib" "$RN/../components/wallpaper/inject_snapformat.c"
 # (2026-12-27) Weather down to the astronomy card: an extended-range CAMetalLayer format (552..555) aborts the app
 # (components/weather/inject_weather_xr.c): downgrade those to BGRA8Unorm / BGRA8Unorm_sRGB
-$DYN -dynamiclib -install_name /hakios/lib/libhakios-weather-xr.dylib -framework CoreFoundation -lobjc -o "$O/libhakios-weather-xr.dylib" "$RN/../components/weather/inject_weather_xr.c"
+$APP_DYN -dynamiclib -install_name /hakios/lib/libhakios-weather-xr.dylib -framework CoreFoundation -lobjc -o "$O/libhakios-weather-xr.dylib" "$RN/../components/weather/inject_weather_xr.c"
 # (2026-12-17) a wallpaper made from a photo is saved: HEIC (no HEVC encoder here) written as PNG in PosterBoard and the
 # Photos wallpaper maker (components/wallpaper/inject_heicpng.c)
 $DYN -dynamiclib -install_name /hakios/lib/libhakios-heicpng.dylib -framework CoreFoundation -framework ImageIO -o "$O/libhakios-heicpng.dylib" "$RN/../components/wallpaper/inject_heicpng.c"
@@ -254,9 +260,9 @@ $DYN -fobjc-arc -dynamiclib -install_name /hakios/lib/libhakios-edgeback.dylib -
 	-framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore -lobjc \
 	-o "$O/libhakios-edgeback.dylib" "$RN/../components/edgeback/RedwoodEdgeBack.m" "$RN/../components/edgeback/edge_tools.m"
 # Swift's timers at the phone's own clock (24 MHz is a constant in them: components/clock/swift_clock.c)
-$DYN -Wall -Wextra -dynamiclib -install_name /hakios/lib/libhakios-clock.dylib -o "$O/libhakios-clock.dylib" \
+$APP_DYN -Wall -Wextra -dynamiclib -install_name /hakios/lib/libhakios-clock.dylib -o "$O/libhakios-clock.dylib" \
 	"$RN/../components/clock/swift_clock.c"
-$DYN -fobjc-arc -dynamiclib -install_name /hakios/lib/libhakios-edgeback-app.dylib -I"$RN/../components/edgeback" \
+$APP_DYN -fobjc-arc -dynamiclib -install_name /hakios/lib/libhakios-edgeback-app.dylib -I"$RN/../components/edgeback" \
 	-framework Foundation -framework UIKit -framework CoreGraphics -lobjc \
 	-o "$O/libhakios-edgeback-app.dylib" "$RN/../components/edgeback/RedwoodEdgeBackApp.m"
 for f in "$O"/*.dylib "$O/HakiosAudio"; do
@@ -265,7 +271,7 @@ for f in "$O"/*.dylib "$O/HakiosAudio"; do
 	case $(basename "$f") in libhakios-fullfsync.dylib|libvulkan_freedreno.dylib|libNativeAdrenoMetalV2.dylib) continue;; esac
 	# (the video decoder runs on the phone as linked, not stripped: kept that way, the build the phone was tested with)
 	[ "$(basename "$f")" = libhakios-videodec.dylib ] || pac_strip "$f"
-	"$LDID" -S "$f"
+	if [ "${NATIVE_ARM64E:-0}" = 1 ]; then "$LDID" -Cadhoc -S "$f"; else "$LDID" -S "$f"; fi
 	echo "  $(basename "$f"): $(file -b "$f" | cut -c1-60)"
 done
 "$LDID" -S "$FULLFSYNC_TMP/libhakios-fullfsync.dylib"

@@ -1777,6 +1777,13 @@ peach_file(const char *name, uint64_t *size)
 	char board_name[16];
 	uint32_t id = 0, old = 0;
 
+	if (hakios_board_named("fairlady")) {
+		/* No Xiaomi fallback when a board file is missing. */
+		if (strcmp(base, "board.bin") == 0)
+			return hakios_nw_fw_file("fw", hakios_peach_board_file(), size, NULL);
+		if (strcmp(base, "regdb.bin") == 0)
+			return hakios_nw_fw_file("fw", "regdb_fairlady.bin", size, NULL);
+	}
 	for (unsigned i = 0; i < sizeof(peach_files) / sizeof(peach_files[0]); i++) {
 		if (strcmp(base, peach_files[i].linux_name) == 0) {
 			say("firmware %s is fw/%s\n", name, peach_files[i].phone_name);
@@ -3178,6 +3185,10 @@ hakios_nw_start(void)
 		say("the runtime's object is not in this kernel (kernel/build.sh links ath12k.o when it is there: PEACH_OBJECT)\n");
 		return ENXIO;
 	}
+	if (hakios_board_named("fairlady")) {
+		uint8_t own[6];
+		if (!hakios_board_has(HAKIOS_HAS_WIFI_PEACH) || !hakios_plz_peach_address(own)) return ENXIO;
+	}
 	uint32_t nw_stop_arg = nw_arg("nw_stop", 0);	/* (fix 2) */
 
 	nw_note("nw: start: step 1 [%llu] (nw_stop=%u: 1 nothing touched, 2 link only, 3 stop at SOL fall 1, 4 at fall 2)\n",
@@ -3217,7 +3228,7 @@ hakios_nw_start(void)
 
 		if (nw_arg("nw_pdc", 1) != 0 && phone != 2 && dsp == 0 && modem == 0) {
 			nw_note("nw: PDC not sent: the always-on processor's doorbell is not known without adsp_phone=2 (or adsp=1, cell=1)\n");
-		} else if (nw_arg("nw_pdc", 1) != 0) {
+		} else if (!hakios_board_named("fairlady") && nw_arg("nw_pdc", 1) != 0) {
 			for (unsigned k = 0; k < sizeof(pdc) / sizeof(pdc[0]); k++) {
 				bool taken = hakios_sm8850_aop_send(pdc[k]);
 
@@ -4203,6 +4214,40 @@ static struct hakios_sta_ops ios_station = {
 	.channels = sta_channels,
 };
 
+/* Both Peach backends must agree on the device's own address. A missing
+ * file, an ambiguous record and the original example address all stop
+ * attachment. The C.25 package has no copy of a handset's persist data. */
+bool
+hakios_plz_peach_address(uint8_t out[6])
+{
+	uint64_t bytes = 0;
+	const uint8_t *file = hakios_nw_fw_file("fw", "wlan_mac.bin", &bytes, NULL);
+	static const uint8_t example[6] = {0x20, 0x25, 0xcc, 0xac, 0xd0, 0xc9};
+	uint8_t mac[6] = {0};
+	bool found = false;
+	if (!file || !bytes || bytes > 4096) return false;
+	for (uint64_t pos = 0; pos < bytes;) {
+		uint64_t start = pos;
+		while (pos < bytes && file[pos] != '\n' && file[pos] != '\r') pos++;
+		uint64_t length = pos - start;
+		while (pos < bytes && (file[pos] == '\n' || file[pos] == '\r')) pos++;
+		if (length < 6 || memcmp(file + start, "wlan0=", 6)) continue;
+		if (found || length != 18) return false;
+		found = true;
+		for (unsigned i = 0; i < 12; i++) {
+			unsigned c = file[start + 6 + i];
+			if (c >= '0' && c <= '9') c -= '0';
+			else if ((c | 32) >= 'a' && (c | 32) <= 'f') c = (c | 32) - 'a' + 10;
+			else return false;
+			mac[i / 2] = (uint8_t)(((unsigned)mac[i / 2] << 4) | c);
+		}
+	}
+	if (!found || (mac[0] & 1) || !memcmp(mac, example, 6) ||
+	    !(mac[0] | mac[1] | mac[2] | mac[3] | mac[4] | mac[5])) return false;
+	memcpy(out, mac, 6);
+	return true;
+}
+
 /* the radio's address: Android's fw/wlan_mac.bin ("wlan0=2025ccacd0c9"), the one the runtime gives the radio too */
 static void
 read_address(void)
@@ -4350,12 +4395,16 @@ hakios_nw_ios_init(void)
 static void
 ios_init_now(void)
 {
+	if (hakios_board_named("fairlady")) {
+		if (!hakios_board_has(HAKIOS_HAS_WIFI_PEACH) || !hakios_plz_peach_address(ios_address)) return;
+	} else {
+		read_address();
+	}
 	txq = kalloc_data(NW_IOS_TXQ * sizeof(*txq), Z_WAITOK | Z_ZERO);
 	if (txq == NULL) {
 		say("ios: no memory for the send queue\n");
 		return;
 	}
-	read_address();
 	memcpy(ios_link.address, ios_address, 6);
 	memcpy(ios_station.address, ios_address, 6);
 	if (!hakios_net_attach(&ios_link)) {
@@ -4460,6 +4509,7 @@ hakios_peach_init(void)
 {
 	uint32_t on = 0, peach_on = 0, steps = 0;
 
+	if (hakios_board_named("fairlady") && !hakios_board_has(HAKIOS_HAS_WIFI_PEACH)) return;
 	(void)PE_parse_boot_argn("nw", &on, sizeof(on));
 	(void)PE_parse_boot_argn("peach", &peach_on, sizeof(peach_on));
 	(void)PE_parse_boot_argn("pcie", &steps, sizeof(steps));

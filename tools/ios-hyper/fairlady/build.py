@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""PLZ110 host build steps for ios-hyper."""
+import argparse
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import sys
+
+import ios27
+from ios27 import digest, require
+
+HW = Path(__file__).resolve().parent
+REPO = HW.parents[2]
+
+
+def call(*args):
+    subprocess.run(args, cwd=REPO, check=True)
+
+
+def unpack(work, ipsw):
+    """Use Apple's three APFS volumes directly instead of a case-folded extraction."""
+    ios = Path(os.environ.get('IOS', work / 'ios27'))
+    ios.mkdir(parents=True, exist_ok=True)
+    ios27.VOL.mkdir(parents=True, exist_ok=True)
+    require(digest(ipsw) == ios27.SHA, 'expected iPhone12,1 iOS 27.0 24A437 IPSW')
+    parts = {'OS': 'rootfs', ios27.SYSTEM: 'cryptex/os', ios27.APP: 'cryptex/app'}
+    for name, image, _ in ios27.volumes(ipsw):
+        target = ios / parts[name]
+        target.mkdir(parents=True, exist_ok=True)
+        if not target.is_mount():
+            require(not any(target.iterdir()), f'refusing to cover {target}')
+            call('hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', target, image)
+        mounted = plistlib.loads(subprocess.check_output(['hdiutil', 'info', '-plist']))['images']
+        require(any(Path(m['image-path']).resolve() == image.resolve() and
+                    any(e.get('mount-point') == str(target) for e in m.get('system-entities', []))
+                    for m in mounted if 'image-path' in m), f'unexpected mount at {target}')
+        if name == 'OS' and not (ios / 'var.skel').is_file():
+            (ios / 'var.skel').write_bytes(ios27.skeleton(image))
+    shutil.copyfile(ios27.DEST / 'BuildManifest.plist', ios / 'BuildManifest.plist')
+    dyld = ios / 'dyld'
+    if not dyld.is_symlink():
+        dyld.symlink_to('cryptex/os/System/Library/Caches/com.apple.dyld')
+    require(dyld.resolve() == (ios / 'cryptex/os/System/Library/Caches/com.apple.dyld').resolve(), 'wrong cache')
+
+
+def graphics(work):
+    """Share the native Turnip and metal2vulkan builds with the PLZ110 port."""
+    obj = Path(os.environ.get('OBJ', work / 'ios27/obj'))
+    obj.mkdir(parents=True, exist_ok=True)
+    external = Path(os.environ['EXT'])
+    gpu, vk = [], []
+    for mode, flags in [('hyper', []), ('arm64e', ['--arm64e'])]:
+        src = external / ('gpu-' + mode)
+        tu = external / ('turnip-arm64e' if flags else 'turnip')
+        if not (tu / 'libvulkan_freedreno.dylib').is_file() or \
+                (REPO / 'external/turnip/mesa-85fda3b-popsicle.patch').stat().st_mtime > (tu / 'libvulkan_freedreno.dylib').stat().st_mtime:
+            call('bash', HW / 'turnip.sh', *flags)
+        call(sys.executable, HW / 'gpu.py', mode)
+        call('bash', HW / 'metal.sh', *flags)
+        gpu.append(src / 'HakiosMetal')
+        vk.append(tu / 'libvulkan_freedreno.dylib')
+    for pair in (gpu, vk):
+        path = obj / pair[0].name
+        call('/usr/bin/xcrun', 'lipo', '-create', *pair, '-output', path)
+        call(os.environ['LDID'], '-Cadhoc', '-S', path)
+        path.chmod(0o755)
+        call('/usr/bin/codesign', '--verify', '--all-architectures', path)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=('unpack', 'graphics'))
+    parser.add_argument('work', type=Path)
+    parser.add_argument('ipsw', type=Path, nargs='?')
+    a = parser.parse_args()
+    if a.action == 'unpack':
+        unpack(a.work.resolve(), a.ipsw)
+    else:
+        graphics(a.work.resolve())

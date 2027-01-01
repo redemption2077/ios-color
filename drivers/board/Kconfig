@@ -200,11 +200,26 @@ config TOUCH_FTS
 	  A FocalTech FT3658U on a serial engine as SPI (board/fts.c, the board's "touch-ft3658u").
 
 config ADRENO_GEN8
-	bool "Adreno 840v2 (gen8) GPU (popsicle)"
+	bool "Adreno 840v2 (gen8) GPU"
 	default y
 	help
 	  The Xiaomi 17 Pro Max's Adreno 840v2 (board/adreno_gen8.c, the board's "gpu-gen8"), from our iOS 16.5 driver.
-	  Its clocks and addresses are SM8850's.
+	  PLZ110 also requires a matching ABL KGSL handoff.
+
+config FAIRLADY_S3910
+	bool "PLZ110 inherited SPI19 and S3910"
+	default n
+	help
+	  Separate from the Xiaomi S3910P driver. Requires an explicit fairlady_s3910
+	  boot argument and a matching panel. C.25 can power up the controller.
+
+config FAIRLADY_PHONE
+	bool "OnePlus 15T (PLZ110) phone hardware"
+	default n
+	depends on FAIRLADY_S3910 && ADRENO_GEN8 && QCOM_THERMAL && QCOM_UFS
+	help
+	  C.25 phone boots use the regular input queue, thermal sampling and
+	  the loader's DSU block interface. Do not start Xiaomi PMIC clients.
 
 config TOUCH_SYNAPTICS
 	bool "Synaptics S3910P touch screen on SPI (popsicle)"

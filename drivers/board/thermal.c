@@ -61,12 +61,15 @@
 #include <mach/mach_types.h>
 #include <machine/machine_routines.h>
 #include <pexpert/pexpert.h>
+#include <pexpert/device_tree.h>
+#include <Fairlady/Temperature.h>
 #include <sys/errno.h>
 #include <sys/sysctl.h>
 #include <sys/systm.h>
 
 #include "kernel.h"
 #include "board.h"
+#include "kconfig.h"
 #include "cpufreq_hw.h"
 #include "thermal_core.h"
 #include "log.h"
@@ -142,12 +145,20 @@ tenths_text(int32_t t, char *text, size_t size)
  */
 static bool answered[TH_CONTROLLERS * TH_SENSORS];
 
+static unsigned
+sensor_count(unsigned c)
+{
+	unsigned n = this_board->thermal.sensor_counts[c];
+	if (n > TH_SENSORS || (n == 0 && this_board->thermal.observe_only)) return 0;
+	return n ? n : TH_SENSORS;
+}
+
 /*
  * the hottest reading of every sensor of every controller, and which it is (controller * 16 + sensor); `*silent`: how many
  * of the sensors that answered at an earlier look have no reading now
  */
 static int32_t
-read_hottest(unsigned *which, unsigned *silent)
+read_hottest(unsigned *which, unsigned *silent, struct plz_temp_sample *sample)
 {
 	int32_t readings[TH_CONTROLLERS * TH_SENSORS], hot;
 	unsigned n = 0;
@@ -159,11 +170,16 @@ read_hottest(unsigned *which, unsigned *silent)
 			int32_t t = TH_NONE;
 
 			/* a sensor caught between two readings has none for a moment: asked again */
-			for (unsigned again = 0; tsens[c] != 0 && again < 4 && t == TH_NONE; again++) {
+			for (unsigned again = 0; tsens[c] != 0 && s < sensor_count(c) && again < 4 && t == TH_NONE; again++) {
 				t = th_tsens_tenths(rd(tsens[c] + TSENS_STATUS(s)));
 			}
+			if (sample && t < 0) t = TH_NONE;
 			if (t != TH_NONE) {
 				answered[n] = true;
+				if (sample) {
+					sample->controllers |= (unsigned char)(1u << c);
+					sample->valid++;
+				}
 			} else if (answered[n]) {
 				(*silent)++;
 			}
@@ -202,7 +218,8 @@ tell_look(int32_t t, unsigned which)
 	}
 	absolutetime_to_nanoseconds(mach_absolute_time(), &now_ns);
 	hakios_tl("tl: h at %llu hottest %d sensor %u limit %s asked %s gpu %u\n", now_ns / 1000, t, which,
-	    limits[0] ? limits : "-", asked[0] ? asked : "-", hakios_adreno_core_mhz());
+	    limits[0] ? limits : "-", asked[0] ? asked : "-",
+	    this_board->thermal.observe_only ? 0 : hakios_adreno_core_mhz());
 }
 
 /* a group's frequency table: its top row and the first row at or above its floor */
@@ -392,7 +409,7 @@ controllers_text(char *text, size_t size)
 	for (unsigned c = 0; c < TH_CONTROLLERS && at < size; c++) {
 		int32_t hot = TH_NONE;
 
-		for (unsigned s = 0; tsens[c] != 0 && s < TH_SENSORS; s++) {
+		for (unsigned s = 0; tsens[c] != 0 && s < sensor_count(c); s++) {
 			int32_t t = th_tsens_tenths(rd(tsens[c] + TSENS_STATUS(s)));
 
 			hot = t > hot ? t : hot;
@@ -412,13 +429,13 @@ th_thread(__unused void *argument, __unused wait_result_t result)
 
 	for (;;) {
 		unsigned which = 0, silent = 0;
-		int32_t t = read_hottest(&which, &silent);
+		int32_t t = read_hottest(&which, &silent, NULL);
 
 		hottest = t;
 		if (epss[0] != 0 || looks % 10 == 0) {
 			tell_look(t, which);            /* (no EPSS: no frequencies in it, and the log is small) */
 		}
-		guard_look(t, silent);
+		if (!this_board->thermal.observe_only) guard_look(t, silent);
 		if (mode >= 2) {
 			/*
 			 * applied at every look, not only when the step changes: apply() writes only the groups that are not
@@ -544,13 +561,89 @@ SYSCTL_PROC(_kern_hakios, OID_AUTO, low_power, CTLTYPE_INT | CTLFLAG_RW | CTLFLA
 
 /* ---- start and end ------------------------------------------------------------------------------- */
 
+/* The first sample is synchronous, before any Gen8 startup. Subsequent
+ * samples run on the loader's existing one-second stop call. No governor,
+ * register writes, CPU frequency requests or extra worker for this board.
+ * The polling side cannot race the initial sample: arm only after it. */
+static struct plz_temp_sample plz_sample;
+static uint64_t plz_updated;
+static bool plz_armed, plz_usable;
+
+static void
+plz_temperature_read(void)
+{
+	unsigned which, silent;
+	uint64_t now = mach_absolute_time(), age = 0;
+	plz_sample.controllers = plz_sample.valid = 0;
+	int32_t reading = read_hottest(&which, &silent, &plz_sample);
+	if (plz_updated) absolutetime_to_nanoseconds(now - plz_updated, &age);
+	plz_updated = now;
+	if (plz_sample.samples < 255) plz_sample.samples++;
+	plz_sample.last = reading > 0 ? (unsigned short)reading : 0;
+	if (plz_sample.last > plz_sample.peak) plz_sample.peak = plz_sample.last;
+	if (reading >= PLZ_TEMP_LIMIT) plz_sample.fault = PLZ_TEMP_HOT;
+	else if (reading <= 0 || plz_sample.controllers != PLZ_TEMP_CONTROLLERS) plz_sample.fault = PLZ_TEMP_COVERAGE;
+	else if (silent) plz_sample.fault = PLZ_TEMP_LOST;
+	else if (age >= PLZ_TEMP_STALE_NS) plz_sample.fault = PLZ_TEMP_STALE;
+	hottest = plz_sample.fault ? TH_NONE : reading;
+	__atomic_store_n(&plz_usable, !plz_sample.fault, __ATOMIC_RELEASE);
+}
+
+static void
+plz_temperature_begin(void)
+{
+	static const unsigned counts[] = { PLZ_TEMP_COUNTS };
+	DTEntry chosen;
+	unsigned length;
+	const void *data;
+	uint32_t confirmed = 0;
+	_Static_assert(TH_CONTROLLERS == 8 && sizeof(counts)/sizeof(counts[0]) == 7, "C.25 TSENS layout");
+	if (SecureDTLookupEntry(NULL, "/chosen", &chosen) == kSuccess &&
+	    SecureDTGetProperty(chosen, "fairlady-tsens", &data, &length) == kSuccess && length == sizeof(confirmed)) {
+		memcpy(&confirmed, data, sizeof(confirmed));
+	}
+	if (confirmed != PLZ_TEMP_CONTROLLERS || this_board->thermal.tsens[7]) goto invalid;
+	/* Establish the initial sensor coverage on this boot. */
+	if (!CONFIG_FAIRLADY_PHONE) goto invalid;
+	for (unsigned i = 0; i < 7; i++) {
+		if (sensor_count(i) != counts[i] || this_board->thermal.tsens[i] != 0xc229000u + 4096u*i)
+			goto invalid;
+	}
+	for (unsigned i = 0; i < 7; i++) {
+		tsens[i] = ml_io_map(this_board->thermal.tsens[i], 0x200);
+		if (!tsens[i]) goto invalid;
+	}
+	plz_temperature_read();
+	__atomic_store_n(&plz_armed, true, __ATOMIC_RELEASE);
+	return;
+invalid:
+	plz_sample.fault = PLZ_TEMP_LAYOUT;
+	__atomic_store_n(&plz_armed, true, __ATOMIC_RELEASE);
+}
+
+bool hakios_plz_thermal_ready(void);
+bool
+hakios_plz_thermal_ready(void)
+{
+	return __atomic_load_n(&plz_armed, __ATOMIC_ACQUIRE) && __atomic_load_n(&plz_usable, __ATOMIC_ACQUIRE);
+}
+
+bool hakios_plz_thermal_stop(void);
+bool
+hakios_plz_thermal_stop(void)
+{
+	if (!__atomic_load_n(&plz_armed, __ATOMIC_ACQUIRE)) return false;
+	if (!plz_sample.fault) plz_temperature_read();
+	return plz_sample.fault != PLZ_TEMP_OK;
+}
+
 void
 hakios_thermal_init(void)
 {
 	thread_t thread;
 	int32_t value;
 
-	PE_parse_boot_argn("thermal", &mode, sizeof(mode));
+	bool requested = PE_parse_boot_argn("thermal", &mode, sizeof(mode));
 	if (mode == 0) {
 		return;
 	}
@@ -558,6 +651,14 @@ hakios_thermal_init(void)
 	if (this_board == NULL || this_board->thermal.tsens[0] == 0) {
 		say("thermal: this board's file has no thermal { } (arch/arm64/boot/dts/NAME/board.dts): nothing read\n");
 		mode = 0;
+		return;
+	}
+	if (this_board->thermal.observe_only && (!requested || mode != 1)) {
+		mode = 0;
+		return;
+	}
+	if (this_board->thermal.observe_only && hakios_board_named("fairlady")) {
+		plz_temperature_begin();
 		return;
 	}
 	if (mode >= 2 && this_board->cpufreq.epss == 0) {
@@ -617,7 +718,7 @@ hakios_thermal_init(void)
 			most = top_row[d] - floor_row[d] > most ? top_row[d] - floor_row[d] : most;
 		}
 	}
-	{
+	if (!this_board->thermal.observe_only) {
 		uint32_t park_small = 1;
 
 		/* (with cpufreq.c's parking on, the scheduler's recommended cores are its to say) */

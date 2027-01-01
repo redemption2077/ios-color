@@ -1,0 +1,46 @@
+/dts-v1/;
+
+// PLZ110 C.25. The boot section holds safe defaults for generic bench tools.
+// ios-hyper-build.sh supplies the full boot_a command line.
+/ {
+	name = "fairlady";
+	description = "OnePlus 15T PLZ110";
+	soc = "sm8850";
+	// Gen8 additionally requires the live KGSL v2 handoff and an opt-in
+	// kernel configuration.
+	features = "buttons-pmic", "gpu-gen8";
+
+	// UniXNU-fairlady patches/run107/FairladyButtons.cpp and SpmiV8.h
+	// PON KPDPWR (bit 7), RESIN (bit 6, volume UP), PMH0101 GPIO6 low.
+	buttons {
+		pon = <0x013>;
+		pon-name = "PMK8850 PON";
+		volume-down = <0x18d>;
+	};
+	thermal {
+		observe-only;
+	};
+
+	// Run113 panic log, v50 video log and public 25821 splash_region.
+	loader {
+		fb-base = <0xfc800000>;
+		fb-width = <1216>;
+		fb-height = <2640>;
+		// ios-hyper DSU: System first, persistent /private/var after this many 4 KiB blocks.
+		dsu-darwin = <2042368>;
+		no-watchdog;
+	};
+	uefi {
+		fd-base = <0xc6900000>;
+		fd-size = <0x300000>;
+		header-version = <4>;
+	};
+	boot {
+		fastboot-product = "canoe";
+		cpus = <1>;
+		bootargs = "-v", "gpu=0", "gpu8=0", "adreno=0", "metal=0", "metal_m2v=0",
+			"fb_direct=0", "fb_scan=0", "fb_hz=60", "touchscreen=0", "fairlady_s3910=0", "buttons=0",
+			"backlight=0", "ufs=0", "ufs_native=0", "ufs_write=0", "usb=0", "rtc=0",
+			"soccp=0", "vbat=0", "ir=0", "adsp=0", "cam=0", "torch=0", "scmi_perf=0";
+	};
+};

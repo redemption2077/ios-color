@@ -650,7 +650,11 @@ chinese(void)
 static NSString *
 xiaomi_title(void)
 {
+#ifdef HAKIOS_COLOROS
+	return chinese() ? @"一加" : @"OnePlus";
+#else
 	return chinese() ? @"小米" : @"Xiaomi";
+#endif
 }
 
 // Settings > Xiaomi: what the phone's own system and hardware have beyond an iPhone. A part the kernel does not have is not shown.
@@ -1806,7 +1810,11 @@ typedef NS_ENUM(NSInteger, HKPart) { HKPartHyperOS, HKPartRear, HKPartCamera, HK
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section
 {
 	(void)tableView;
+#ifdef HAKIOS_COLOROS
+	return section != 0 ? nil : _zh ? @"手机会重新启动并直接进入 ColorOS。" : @"Your phone restarts straight into ColorOS.";
+#else
 	return section != 0 ? nil : _zh ? @"手机会重新启动并直接进入澎湃 OS。" : @"Your phone restarts straight into HyperOS.";
+#endif
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath
@@ -1815,7 +1823,11 @@ typedef NS_ENUM(NSInteger, HKPart) { HKPartHyperOS, HKPartRear, HKPartCamera, HK
 	UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];     // (a few rows)
 	switch ([self part:indexPath]) {
 	case HKPartHyperOS:
+#ifdef HAKIOS_COLOROS
+		cell.textLabel.text = _zh ? @"切换到 ColorOS" : @"Switch to ColorOS";
+#else
 		cell.textLabel.text = _zh ? @"切换到澎湃 OS" : @"Switch to HyperOS";
+#endif
 		cell.textLabel.textColor = UIColor.systemBlueColor;
 		break;
 	case HKPartRear:
@@ -1967,8 +1979,13 @@ typedef NS_ENUM(NSInteger, HKPart) { HKPartHyperOS, HKPartRear, HKPartCamera, HK
 	}
 	BOOL zh = [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"];
 	UIAlertController *ac = [UIAlertController
+#ifdef HAKIOS_COLOROS
+	    alertControllerWithTitle:zh ? @"切换到 ColorOS？" : @"Switch to ColorOS?"
+	                     message:zh ? @"手机将立即重启并直接进入 ColorOS。" : @"Your phone will restart now."
+#else
 	    alertControllerWithTitle:zh ? @"切换到澎湃 OS？" : @"Switch to HyperOS?"
 	                     message:zh ? @"手机将立即重启并直接进入澎湃 OS。" : @"Your phone will restart now."
+#endif
 	              preferredStyle:UIAlertControllerStyleAlert];
 	[ac addAction:[UIAlertAction actionWithTitle:zh ? @"取消" : @"Cancel" style:UIAlertActionStyleCancel handler:nil]];
 	[ac addAction:[UIAlertAction actionWithTitle:zh ? @"重新启动" : @"Restart"
@@ -2102,10 +2119,12 @@ make_row(NSString *title, UIImage *icon, SEL action)
 static UIImage *
 hyperos_icon(void)
 {
+#ifndef HAKIOS_COLOROS
 	UIImage *img = [UIImage imageWithContentsOfFile:HYPEROS_ICON];
 	if (img != nil) {
 		return icon_sized(img);
 	}
+#endif
 	UIImage *base = [UIImage systemImageNamed:@"arrow.triangle.2.circlepath"];
 	if (base == nil) {
 		base = [UIImage systemImageNamed:@"power"];

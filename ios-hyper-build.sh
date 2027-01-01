@@ -1,8 +1,8 @@
 #!/bin/bash
-# ios-hyper-build.sh: everything for YOUR Xiaomi 17 Pro Max (popsicle) or 17 Pro (pandora) from three things you have:
+# ios-hyper-build.sh: Xiaomi 17 Pro Max (popsicle), 17 Pro (pandora) and OnePlus 15T (fairlady).
 #
 #   IPSW=FILE         Apple's iOS 27.0 (24A437) for the iPhone 11, iPhone12,1_27.0_24A437_Restore.ipsw
-#   PHONE_PULL=DIR    what tools/ios-hyper/phone/pull-phone.sh copied off your phone (in HyperOS)
+#   PHONE_PULL=DIR    what tools/ios-hyper/phone/pull-phone.sh copied off your phone (HyperOS or ColorOS)
 #   (and an internet connection: the outside projects are fetched at pinned versions, external/README.md)
 #
 # Put them in ios-hyper.conf beside this script (KEY=VALUE lines; never published) or in the environment. Optional:
@@ -13,13 +13,14 @@
 #   LANGUAGES         iOS's languages (default "en zh": English and Chinese, with the Chinese keyboards); codes such as
 #                     "en zh ja ko", or "all" for every language (about 3 GB more)
 #   STEP=NAME         run from that step on (steps below); ONLY=NAME: that step alone
-#   BOARD=NAME        popsicle (Xiaomi 17 Pro Max) or pandora (Xiaomi 17 Pro); default: the phone PHONE_PULL is from
+#   BOARD=NAME        popsicle, pandora or fairlady (OnePlus 15T); default: the phone PHONE_PULL is from
 #
 # What comes out, in $WORK/out:
 #   system27.apfs     the iOS system image  -> tools/ios-hyper/phone/install-system.sh (first install, into a DSU)
+#   boot_a-avb.img    OnePlus 15T with C.25 on B (Documentation/fairlady.md)
 #   boot_b-avb.img    the boot menu + iOS   -> tools/ios-hyper/phone/ios-hyper-setup.sh (boot_b, or boot_a when HyperOS
 #                     runs from slot b: the same image), Documentation guide
-#   test-boot.img     the same, to try from RAM first: fastboot boot test-boot.img (Xiaomi's fastboot)
+#   test-boot.img     Xiaomi only, for its fastboot trial path
 # Nothing here writes to the phone. Everything made from your phone and from Apple's files stays in $WORK.
 set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -37,20 +38,35 @@ BOARD=${BOARD:-popsicle}
 case "$BOARD" in
 popsicle) ISLAND=${ISLAND:-2868}; CAM=${CAM:-5} ;;
 pandora)  ISLAND=${ISLAND:-2868}; CAM=${CAM:-0} ;;
-*) echo "ios-hyper-build: BOARD=$BOARD: popsicle or pandora" >&2; exit 1 ;;
+fairlady) ISLAND=${ISLAND:-2868}; CAM=0; WORK=${WORK:-$REPO/build/ios-hyper/fairlady}
+	case "$WORK" in /*) ;; *) WORK=$PWD/$WORK ;; esac ;;
+*) echo "ios-hyper-build: BOARD=$BOARD: popsicle, pandora or fairlady" >&2; exit 1 ;;
 esac
 export BOARD
 WORK=${WORK:-$REPO/build/ios-hyper}
 export IOS=${IOS:-$WORK/ios27}
 export OBJ=${OBJ:-$IOS/obj}
-export THEOS=${THEOS:-$HOME/theos}
 PHONE=$WORK/phone
 B=$WORK/boot
 OUT=$WORK/out
 STEPS="check fetch-uefi phone identity unpack wifi kernel dyld ffmpeg libraries external small jb system uefi loader boot"
 die() { echo "ios-hyper-build: $*" >&2; exit 1; }
 say() { echo; echo "=== ios-hyper-build: $*"; }
+if [ "$BOARD" = fairlady ]; then
+	(umask 077 && mkdir -p "$WORK")
+	# shellcheck source=tools/ios-hyper/fairlady/build.sh
+	source "$REPO/tools/ios-hyper/fairlady/build.sh"
+else
+	export THEOS=${THEOS:-$HOME/theos}
+fi
 mkdir -p "$WORK" "$B" "$OUT"
+if [ -f "$WORK/.board" ]; then
+	[ "$(cat "$WORK/.board")" = "$BOARD" ] || die "WORK belongs to another board"
+elif [ -e "$PHONE/.done" ] && [ "$BOARD" = fairlady ]; then
+	die "unidentified cached phone in WORK"
+fi
+printf '%s\n' "$BOARD" > "$WORK/.board"
+case " $STEPS " in *" ${ONLY:-check} "*) ;; *) die "unknown step $ONLY ($STEPS)" ;; esac
 LOG=$WORK/build.log
 
 # the outside projects' build folders and the kernel's tree: kernel/env.sh's places (beside the repository)
@@ -72,6 +88,7 @@ run_step() {
 }
 
 step_check() {
+	[ "$BOARD" != fairlady ] || { fairlady_check; return; }
 	local missing=
 	export PATH=$HOME/.cargo/bin:$PATH
 	for t in git curl python3 make clang lld ld.lld zstd xz 7z unzip cmake ninja bison flex go cargo rustup \
@@ -87,9 +104,22 @@ step_check() {
 	echo "tools, theos, inputs: fine"
 }
 
-step_fetch-uefi() { bash "$REPO/uefi/build.sh" --fetch; }
+step_fetch-uefi() {
+	bash "$REPO/uefi/build.sh" --fetch
+}
 
 step_phone() {
+	if [ "$BOARD" = fairlady ]; then
+		[ "$(cat "$PHONE_PULL/device")" = fairlady ] || die "wrong PHONE_PULL"
+		"$FL_PY" "$REPO/tools/ios-hyper/fairlady/sources.py" dtc
+		make -s -C "$REPO/upstream/dtc" NO_PYTHON=1 NO_YAML=1 'CFLAGS=-O2 -Wall -DNO_YAML' libfdt
+		rm -rf "$PHONE.new"
+		python3 -I "$REPO/tools/ios-hyper/phone/arrange-phone-files.py" "$PHONE_PULL" "$PHONE.new"
+		touch "$PHONE.new/.done"
+		rm -rf "$PHONE"
+		mv "$PHONE.new" "$PHONE"
+		return
+	fi
 	[ -f "$PHONE/.done" ] && { echo "already arranged ($PHONE)"; return; }
 	rm -rf "$PHONE"
 	BINARIES=$MU/Binaries python3 -I "$REPO/tools/ios-hyper/phone/arrange-phone-files.py" "$PHONE_PULL" "$PHONE"
@@ -99,10 +129,11 @@ step_phone() {
 step_identity() {
 	SEED=$(python3 "$REPO/tools/identity.py" "$BOARD" | sed -n 's/^identity=//p' | head -1)
 	[ -n "$SEED" ] || die "tools/identity.py gave no seed"
-	echo "this phone's identity seed is kept in ~/.config/hakios/identity/$BOARD (your phone's own: never share it)"
+	echo "this phone's identity seed is kept in ${XDG_CONFIG_HOME:-$HOME/.config}/hakios/identity/$BOARD (your phone's own: never share it)"
 }
 
 step_unpack() {
+	if [ "$BOARD" = fairlady ]; then "$FL_PY" "$FL" unpack "$WORK" "$IPSW"; fi
 	if [ ! -f "$IOS/BuildManifest.plist" ]; then
 		bash "$REPO/darwin/tools/unpack.sh" "$IPSW" "$IOS"
 	fi
@@ -115,12 +146,19 @@ assert m.get('ProductBuildVersion') == '24A437' and 'iPhone12,1' in m.get('Suppo
 }
 
 # the Wi-Fi radio's runtime (Linux's ath12k on UniXNU's Ath12kWifi): an object the kernel links (kernel/build.sh PEACH_OBJECT)
-step_wifi() { THEOS=$THEOS bash "$REPO/external/ath12k/build.sh"; }
+step_wifi() {
+	if [ "$BOARD" = fairlady ]; then
+		echo "fairlady: WIFI_PEACH is off until PCIe and power sequencing are verified"
+		return
+	fi
+	THEOS=$THEOS bash "$REPO/external/ath12k/build.sh"
+}
 
 # FFmpeg's video decoders, for the video library inj26.sh makes
 step_ffmpeg() { bash "$REPO/external/ffmpeg/build.sh"; }
 
 step_kernel() {
+	[ "$BOARD" != fairlady ] || { fairlady_kernel; return; }
 	# this phone's audio graphs (out of its calibration database) and firmware: into the tree, never published
 	cp "$PHONE"/audio/sm8850_adsp_*.h "$REPO/drivers/board/"
 	rm -rf "$REPO/firmware/$BOARD/fw"; mkdir -p "$REPO/firmware/$BOARD"
@@ -143,6 +181,10 @@ step_kernel() {
 }
 
 step_dyld() {
+	if [ "${NATIVE_ARM64E:-0}" = 1 ]; then
+		[ -s "$IOS/dyld/dyld_shared_cache_arm64e" ] || die "missing original arm64e cache"
+		echo "using the original arm64e dyld cache"; return
+	fi
 	[ -d "$IOS/dyld-strip" ] && { echo "already made ($IOS/dyld-strip)"; return; }
 	# (pacstrip: darwin/userland/env.sh makes it when it is missing)
 	bash -c "source '$REPO/darwin/userland/env.sh' > /dev/null" || die "darwin/userland/env.sh failed (pacstrip needs libcrypto: sudo apt install libssl-dev)"
@@ -160,11 +202,12 @@ step_libraries() {
 	# inj26.sh links these two, so they come first: openh264 (screen recording), and redwood (Siri's answers, and the
 	# Apple Account sign-in of the small image)
 	[ -f "$EXT/openh264/prefix/lib/libopenh264.a" ] || bash "$REPO/external/openh264/build.sh"
-	[ -f "$OBJ/redwood_anisetted" ] || bash "$REPO/external/redwood/build.sh"
+	[ "$BOARD" = fairlady ] || [ -f "$OBJ/redwood_anisetted" ] || bash "$REPO/external/redwood/build.sh"
 	bash "$REPO/darwin/userland/inj26.sh"
 }
 
 step_external() {
+	[ "$BOARD" != fairlady ] || { fairlady_external; return; }
 	for r in external/turnip/build.sh external/metal2vulkan/build.sh darwin/userland/metal27.sh external/osmesa/build.sh \
 		darwin/userland/opengl27.sh external/procursus/build.sh external/ipatool/build.sh external/unfairplay/build.sh \
 		external/sapd/build.sh external/faceid/build.sh; do
@@ -180,7 +223,9 @@ step_external() {
 }
 
 step_small() {
-	BOARD=$BOARD SHARE=${SHARE-1} SENSORS_PACK=$PHONE/sensors.pack VOICE_CAL=$PHONE/audio/voice-cal.bin \
+	local voice=$PHONE/audio/voice-cal.bin sensors=$PHONE/sensors.pack
+	if [ "$BOARD" = fairlady ]; then voice=; sensors=; fi
+	BOARD=$BOARD SHARE=${SHARE-1} SENSORS_PACK=$sensors VOICE_CAL=$voice \
 		bash "$REPO/darwin/userland/root26-darwin.sh"
 	cp "$IOS/root26-darwin.apfs" "$B/root.apfs"
 	cp "$IOS/flashboot.apfs" "$B/flashboot.apfs"
@@ -193,16 +238,31 @@ step_jb() {
 
 step_system() {
 	# (WORK=: mkimage26.py's own tree, which it deletes first -- never this script's WORK, which ios-hyper.conf may export)
-	WORK=$IOS/image-tree LAUNCHDAEMONS=$IOS/jobs26 METAL=1 MODEM_FW=$PHONE/fw-system BOARD=$BOARD FACEID_V165=$EXT/faceid/Vision.framework \
+	WORK=$IOS/image-tree LAUNCHDAEMONS=$IOS/jobs26 METAL=1 MODEM_FW=$PHONE/fw-system BOARD=$BOARD FACEID_V165=${FACEID_V165:-$EXT/faceid/Vision.framework} \
 		SYSTEM_EXTRA=$OBJ/system-extra python3 "$REPO/darwin/tools/mkimage26.py" --prune --metal "$OUT/system27.apfs"
 }
 
-step_uefi() { bash "$REPO/uefi/build.sh" "$PHONE" "$B/SILICIUM_UEFI.fd"; }
+step_uefi() {
+	bash "$REPO/uefi/build.sh" "$PHONE" "$B/SILICIUM_UEFI.fd"
+}
 
 step_loader() {
-	(cd "$REPO/arch/arm64/boot" && LOADER_CFLAGS=-DPAYLOAD_BASE=0xE0600000ULL LOADER_BASE=0xE8000000 bash ./build.sh)
+	local menu=0f100000:101:0 flags=-DPAYLOAD_BASE=0xE0600000ULL autoboot=boot_b,boot_a pe_base=0xE8000000
+	if [ "$BOARD" = fairlady ]; then
+		# C.25 ButtonsDxe supplies both arrow keys. No Xiaomi TLMM 101.
+		menu=0:0:30
+		autoboot=boot_a
+		flags=-DFAIRLADY_C25=1
+		pe_base=0xB8000000  # inside the C.25 DXE heap, below the XBL kernel reservation
+		mkdir -p "$REPO/build/boards"
+		xcrun swift "$REPO/tools/ios-hyper/fairlady/coloros.swift" > "$REPO/build/boards/coloros.h"
+		export LOADER_LINK="$MU/host-bin/lld-link"
+		export IDENTITY="$REPO/private/24A437/DeviceTree.n104ap.im4p"
+		[ -s "$IDENTITY" ] || die "missing 24A437 device tree"
+	fi
+	(cd "$REPO/arch/arm64/boot" && LOADER_CFLAGS="$flags" LOADER_BASE="$pe_base" bash ./build.sh)
 	python3 "$REPO/arch/arm64/boot/mkpayload.py" -o "$B/payload.bin" loader.efi="$REPO/arch/arm64/boot/loader.efi" \
-		--menu 0f100000:101:0 --autoboot boot_b,boot_a --usb
+		--menu "$menu" --autoboot "$autoboot" --usb
 }
 
 step_boot() {
@@ -220,16 +280,31 @@ step_boot() {
 	if [ "${ENABLE_POWERLOG:-1}" = "1" ] && [[ " ${BOOT_ARGS_EXTRA:-} " != *" exec_deny="* ]]; then
 		power_arg=" exec_deny="
 	fi
-	local line="loader_return_after=0 sb_delay=8 $cores torch=3 cam=$CAM island=$ISLAND buttons=1 identity=$SEED"
-	line="$line ufs=2 ufs_write=1$storage untethered=1 spk_gain=20 m2v_appdump=0 modem_dsds=1 modem_dual_5g_sa=1$power_arg ${BOOT_ARGS_EXTRA:-}"
+	local torch=3 options="spk_gain=20 m2v_appdump=0 modem_dsds=1 modem_dual_5g_sa=1" py=python3
+	if [ "$BOARD" = fairlady ]; then
+		torch=0
+		py=$FL_PY
+		options="root_apfs=ufs_darwin var_flash=ufs launchd_unsecure_cache=1"
+		options="$options gpu=1 metal=1 metal_m2v=1 gpu8_speed=5 gpu_irq=0 gpu8_preempt=0"
+		options="$options fb_double=1 fbscale=2 fb_direct=0 fb_scan=0 fb_hz=60 thermal=1"
+		options="$options fairlady_s3910=2 touchscreen=1 m2v_tele=0 m2v_block=16 m2v_pools=96 usb=0"
+	fi
+	local line="loader_return_after=0 sb_delay=8 $cores torch=$torch cam=$CAM island=$ISLAND buttons=1 identity=$SEED"
+	line="$line ufs=2 ufs_write=1$storage untethered=1 $options$power_arg ${BOOT_ARGS_EXTRA:-}"
 	[ ${#line} -le 500 ] || die "the boot line is ${#line} characters: the loader refuses more than ~525"
-	python3 "$REPO/tools/ios-hyper/mkbase.py" --mu "$MU" --fd "$B/SILICIUM_UEFI.fd" --dtb "$PHONE/uefi/$BOARD.dtb" \
+	"$py" "$REPO/tools/ios-hyper/mkbase.py" --board "$BOARD" --mu "$MU" --fd "$B/SILICIUM_UEFI.fd" --dtb "$PHONE/uefi/$BOARD.dtb" \
 		--payload "$B/payload.bin" -o "$B/base.img"
 	python3 "$REPO/tools/ios-hyper/mkrecovery.py" --base "$B/base.img" --fd "$B/SILICIUM_UEFI.fd" --max 100663296 \
 		--loader-payload "$B/payload.bin" --kernel "$B/kernel" --root "$B/root.apfs" --resident "$B/flashboot.apfs" \
 		--cmdline "$line" --label "ios-hyper $BOARD $(date +%Y-%m-%d)" -o "$B/boot_b.img"
 	python3 "$REPO/tools/ios-hyper/checkrecovery.py" "$B/boot_b.img" | tail -2
-	python3 "$REPO/tools/ios-hyper/mkavbfooter.py" "$B/boot_b.img" --stock-vbmeta "$PHONE/boot_a-vbmeta.bin" -o "$OUT/boot_b-avb.img"
+	local target=boot_b-avb.img
+	[ "$BOARD" != fairlady ] || target=boot_a-avb.img
+	python3 "$REPO/tools/ios-hyper/mkavbfooter.py" "$B/boot_b.img" --stock-vbmeta "$PHONE/boot_a-vbmeta.bin" -o "$OUT/$target"
+	if [ "$BOARD" = fairlady ]; then
+		(cd "$OUT" && sha256sum system27.apfs "$target" | tee SHA256SUMS)
+		return
+	fi
 	python3 - "$OUT/boot_b-avb.img" "$OUT/test-boot.img" <<'PY'
 import struct, sys
 d = open(sys.argv[1], 'rb').read()
@@ -244,6 +319,10 @@ PY
 	echo "ios-hyper-build $(date '+%F %T'): BOARD=$BOARD WORK=$WORK"
 	for s in $STEPS; do run_step "$s"; done
 	say "done"
-	echo "Next (Documentation/ios-hyper-guide.md): try $OUT/test-boot.img from RAM, then install-system.sh + ios-hyper-setup.sh."
+	if [ "$BOARD" = fairlady ]; then
+		[ -n "${ONLY:-}" ] || echo "fairlady: see Documentation/fairlady.md before installation."
+	else
+		echo "Next (Documentation/ios-hyper-guide.md): try $OUT/test-boot.img from RAM, then install-system.sh + ios-hyper-setup.sh."
+	fi
 } 2>&1 | tee -a "$LOG"
 exit "${PIPESTATUS[0]}"

@@ -155,6 +155,9 @@ hakios_spmi_map(struct hakios_spmi *arb)
 	}
 	arb->system = board->spmi.ee;
 	arb->core = ml_io_map(board->spmi.core, ARB_CORE_SIZE);
+	if (!arb->core) {
+		return false;
+	}
 	if (board->spmi.channel_map != 0) {
 		arb->version = rd(arb->core + ARB_VERSION);
 		arb->channels = rd(arb->core + ARB_FEATURES) & 0x1fff;

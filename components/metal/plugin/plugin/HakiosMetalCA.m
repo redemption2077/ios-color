@@ -1170,6 +1170,8 @@ HM_REFUSES_OUT_LOUD
 - (NSUInteger)size { return [_descriptor size]; }
 - (NSUInteger)usedSize { return _used; }
 - (NSUInteger)currentAllocatedSize { return [_descriptor size]; }
+/* iOS 18+ MTLAllocation queries the heap itself, not the sum of its children. */
+- (NSUInteger)allocatedSize { return [self currentAllocatedSize]; }
 - (NSUInteger)maxAvailableSizeWithAlignment:(NSUInteger)alignment
 {
 	(void)alignment;

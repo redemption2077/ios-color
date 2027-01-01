@@ -44,6 +44,8 @@
 #include <vm/vm_kern_xnu.h>          /* (12377: kmem_alloc, KMA_*) */
 
 #include "adreno_gen8_regs.h"
+#include "board.h"
+#include "fairlady/Gen8Profile.h"
 
 extern void hakios_tl(const char *format, ...) __printflike(1, 2);
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
@@ -218,9 +220,8 @@ cx_on(void)
 static bool cx_off_done, gmu_runs, gmu_space_on, core_powered;
 
 /*
- * The GPU's PLL as Linux configures and enables a Taycan ELU PLL (clk_lucid_evo_pll_configure,
- * alpha_pll_lucid_evo_enable) with gpucc-sm8750.c's values: 0x34 + 0x1555/65536 times 19.2 MHz,
- * about 998 MHz; its "even" output, half that, is what the GMU's clock takes for 500 MHz.
+ * The SM8850 GPUCC Taycan PLL0 value below is also the initial configuration
+ * in OnePlus' gpucc-canoe.c. At 19.2 MHz reference its even tap is 475 MHz.
  */
 static bool
 pll0_on(void)
@@ -228,6 +229,12 @@ pll0_on(void)
 	vm_offset_t p = gpucc + PLL0;
 
 	if ((rd(p + PLL_OPMODE) & 1) && (rd(p + PLL_MODE) & PLL_OUTCTRL)) {
+		if (hakios_board_named("fairlady") &&
+		    (!(rd(p + PLL_MODE) & PLL_LOCK_DET) || (rd(p + PLL_L) & 0xffffu) != 0x31 ||
+		    (rd(p + PLL_ALPHA) & 0xffffu) != 0x7aaa || ((rd(p + PLL_USER_CTL) >> 10) & 15u) != 1)) {
+			say("PLZ110: inherited PLL0 not at the C.25 startup rate\n");
+			return false;
+		}
 		say("%u: PLL0 runs already (mode %08x)\n", phase, rd(p + PLL_MODE));
 		return true;
 	}
@@ -301,7 +308,7 @@ phase_power(void)
 		return false;
 	}
 
-	say("1: PLL0 (for the GMU's 500 MHz)\n");
+	say("1: PLL0 (for the GMU's 475 MHz)\n");
 	hold();
 	if (skip & 4) {
 		return true;
@@ -1189,7 +1196,9 @@ static struct gpu_speed gpu_speeds[GPU_SPEEDS_MAX] = { { 0, 0, 0 }, { 160000000,
 static uint32_t gpu_speed_count = GPU_SPEEDS_BASE;
 #define GPU_SPEEDS              gpu_speed_count
 /* the speed the 3D core runs at: boot-arg gpu8_speed=N, an index in gpu_speeds (default 10: 726 MHz; 1: 160 MHz) */
-static TUNABLE(uint32_t, gpu_speed_index, "gpu8_speed", 10);
+static TUNABLE(uint32_t, gpu_speed_setting, "gpu8_speed", 10);
+static bool plz110_votes;
+#define gpu_speed_index ((plz110_votes && gpu_speed_setting > PLZ_G8_LIMIT_INDEX) ? PLZ_G8_LIMIT_INDEX : gpu_speed_setting)
 static const struct {
 	uint32_t hz, level;
 } gmu_speeds[] = { { 0, 0 }, { 475000000, 0x38 }, { 700000000, 0x80 } };   /* popsicle dt (dada: 500/0x40, 650/0x80) */
@@ -1237,8 +1246,19 @@ gpu_speeds_choose(void)
 	static bool told;
 	uint16_t gfx[16];
 	unsigned gfx_n = 0, b = 0, count = GPU_SPEEDS_BASE;
-	uint32_t fuse;
+	uint32_t fuse = 0;
 
+	if (hakios_board_named("fairlady")) {
+		static const struct gpu_speed plz[] = { {0,0,0}, PLZ_G8_OPPS };
+		_Static_assert(sizeof(plz) <= sizeof(gpu_speeds), "PLZ110 GMU vote table");
+		if (!hakios_board_has(HAKIOS_HAS_GPU_GEN8)) return;
+		/* Same Hz, voltage level and bandwidth index in all C.25 v2
+		 * bins. No QFPROM read, bin extrapolation or boost votes. */
+		memcpy(gpu_speeds, plz, sizeof(plz));
+		gpu_speed_count = sizeof(plz) / sizeof(plz[0]);
+		plz110_votes = true;
+		return;
+	}
 	if (gpu_bin_on > 1) {
 		fuse = gpu_bin_on & 0x1ff;      /* gpu8_bin=BIN: that bin, the fuse not read */
 	} else if (!gpu_fuse_on) {
@@ -2002,12 +2022,8 @@ phase_core_commands(void)
 #define THREAD_BOTH             3
 #define SYNC_THREADS            (1u << 31)
 
-/* (dada's IOKit service for the window server; until this tree has one, an empty default a real one replaces) */
-void HakiosGPUStart(void);
-__attribute__((weak)) void
-HakiosGPUStart(void)
-{
-}
+/* Required provider in drivers/iokit/BoardGPU.cpp. Fail the link if absent. */
+extern void HakiosGPUStart(void);
 extern uint32_t gpu_log;
 
 static bool kept;
@@ -4024,12 +4040,21 @@ hakios_gen8_init(void)
 			gen8_by_gpu = true;
 		}
 	}
+	if (hakios_board_named("fairlady")) {
+		uint32_t skip = 0;
+		if (!hakios_board_has(HAKIOS_HAS_GPU_GEN8) || last > 6 ||
+		    (PE_parse_boot_argn("gpu8_skip", &skip, sizeof(skip)) && skip)) return;
+	}
 	gcc = ml_io_map(GCC_PHYS, GCC_SIZE);
 	gpucc = ml_io_map(GPUCC_PHYS, GPUCC_SIZE);
 	gpu = ml_io_map(GPU_PHYS, GPU_SIZE);
 	smmu = ml_io_map(SMMU_PHYS, SMMU_SIZE);
+	if (!gcc || !gpucc || !gpu || !smmu) {
+		say("Gen8: incomplete register map, stopping before power\n");
+		return;
+	}
 	gpu_speeds_choose();
-	say("Adreno 840v2 (popsicle): phases 1..%u\n", last);
+	say("Adreno 840v2 (%s): phases 1..%u\n", plz110_votes ? "fairlady" : "popsicle", last);
 	for (phase = 1; phase <= last && phase <= sizeof(phases) / sizeof(phases[0]); phase++) {
 		if (!phases[phase - 1]()) {
 			say("phase %u (%s) FAILED\n", phase, names[phase - 1]);
@@ -4072,12 +4097,18 @@ hakios_gen8_init(void)
 			if (!gen8_gpu_done(f)) {
 				gen8_gpu_report("the first submission");
 			}
+			if (plz110_votes && (!f || !gen8_gpu_done(f) || *word != 0x1b0c0de1)) {
+				say("PLZ110: first GPU fence or writeback missing, no service\n");
+				kept = false;
+				gpu_block_stop();
+				return;
+			}
 		}
 		say("THE GPU STAYS ON for the system to draw with: the service HakiosGPU\n");
 		clock_gating_on();
 		HakiosGPUStart();
 		gov_start();
-	gpu_irq_start();
+		gpu_irq_start();
 		say("done\n");
 		return;
 	}
@@ -4102,6 +4133,7 @@ uint32_t hakios_gen8_speeds(uint32_t *mhz, uint32_t max);
 uint32_t
 hakios_gen8_speeds(uint32_t *mhz, uint32_t max)
 {
+	if (hakios_board_named("fairlady") && !hakios_board_has(HAKIOS_HAS_GPU_GEN8)) return 0;
 	gpu_speeds_choose();
 	for (uint32_t i = 0; i < GPU_SPEEDS && i < max; i++) {
 		mhz[i] = gpu_speeds[i].hz / 1000000;
@@ -4120,7 +4152,7 @@ hakios_gen8_set_speed(uint32_t index)
 	uint32_t vote[4] = { 0, 1, index, 0 };  /* {header, ack_type blocking, freq index, bw index} (see the first vote) */
 	bool ok;
 
-	if (index < 1 || index >= GPU_SPEEDS) {
+	if (index < 1 || index >= GPU_SPEEDS || (plz110_votes && index > PLZ_G8_LIMIT_INDEX)) {
 		return false;
 	}
 	vote[3] = gpu_bus_index(index);         /* a6xx_gmu_set_freq: the OPP's bandwidth's index, with every speed */

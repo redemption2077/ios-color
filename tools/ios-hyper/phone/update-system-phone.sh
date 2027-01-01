@@ -27,7 +27,9 @@ R=${IOS_HYPER_PHONE_ROOT:-}     # (the host tests only: the phone's paths under 
 DIR=$(dirname "$PLAN")
 STARTED=0
 
-say() { echo "update-system: $*"; }
+# Keep a broken adb pipe out of later command substitutions. A shell
+# may otherwise flush a failed echo into the next checksum's stdout.
+say() { (printf 'update-system: %s\n' "$*") 2>/dev/null || :; }
 stop() {
 	echo "update-system: STOP: $*"
 	if [ "$STARTED" = 1 ]; then

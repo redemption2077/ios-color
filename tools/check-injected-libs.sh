@@ -5,7 +5,8 @@ set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 image=darwin/userland/root26-darwin.sh
 failed=0
-mapfile -t makers < <(tools/files.py --others '*.sh' | grep -vxE "$image|tools/check-injected-libs.sh")
+makers=()
+while IFS= read -r path; do makers+=("$path"); done < <(tools/files.py --others '*.sh' | grep -vxE "$image|tools/check-injected-libs.sh")
 made=$(grep -vhE '^[[:space:]]*#' "${makers[@]}")
 while IFS= read -r lib; do
 	if [[ $made != *"$lib"* ]]; then

@@ -16,6 +16,19 @@ documentation. Boot arguments are in [boot-args.md](boot-args.md).
 A driver does nothing until its boot argument asks for it, and a **data** or **part** driver also
 needs its feature in the board's `features`.
 
+## SM8850 boards
+
+Check the [board package](../arch/arm64/boot/dts/README.md) and the selected kernel configuration together.
+The SoC name alone does not select a peripheral.
+
+| Feature | Driver scope |
+| --- | --- |
+| `gpu-gen8` | Adreno 840 v2. PLZ110 checks the live KGSL tables before enabling the GPU. |
+| `touch-s3910` | Xiaomi's S3910P path. The [OnePlus 15T](fairlady.md) uses SPI19 and its own S3910 power sequence. |
+| `wifi-peach`, `modem-sm8850` | Radio support requires the board's power, bus wiring and firmware. |
+| `haptic-cs40l26`, `haptic-pmih010x` | Different haptic controllers on the two Xiaomi boards. |
+| `rear-display`, `camera-sm8850` | Xiaomi-specific panel and camera paths. |
+
 ## Platform
 
 | File | What | Portability |

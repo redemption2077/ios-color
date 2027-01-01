@@ -1,6 +1,7 @@
 /* Part of the loader (included by loader.c, not compiled alone): the kernel loaded, given its device tree and boot arguments, and run. */
 /* The UART's node, by which /defaults names it as the console's ("serial-device"): any number no other node has */
 #define UART_PHANDLE    0x75617274u
+#if !defined(FAIRLADY_C25)
 /*
  * Random bytes: the firmware's generator where it has one, mixed in any case with the counter, read
  * anew for every eight bytes (its low bits differ from run to run by when the firmware got here).
@@ -25,6 +26,8 @@ entropy(uint8_t *out, unsigned length)
 	}
 }
 
+#endif
+
 /*
  * Load and run the kernel from the payload. Returns when the kernel comes
  * back (panic, checkpoint, early exception); the combined log is staged and
@@ -42,7 +45,7 @@ static int cores_left_on;
 static int
 run_kernel(int have_checkpoint, uint64_t checkpoint)
 {
-	static uint8_t map_buf[65536];
+	static uint8_t map_buf[131072] __attribute__((aligned(8)));
 	uint64_t map_size, map_key, desc_size;
 	uint32_t desc_ver;
 	struct payload_info pi;
@@ -135,6 +138,12 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	}
 	print("kernel loaded at pa %x..%x\n", kern_lo, kern_hi);
 	kernel_pac_setup(kernel, pi.kernel_size, mh, slide, kern_lo, kern_hi);
+#if defined(FAIRLADY_C25)
+	if (!plz_native_ready) {
+		print("STOP: incomplete arm64e kernel setup\n");
+		return 0;
+	}
+#endif
 	if (rd_resident) {
 		print("resident ramdisk at pa %x size %x\n", rd_pa, rd_size);
 	} else if (rd_size != 0) {
@@ -236,7 +245,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	/* where the kernel will show its signs of life, and how long it has said it will run */
 	const struct kernel_live *kernel_live = NULL;
 	uint64_t kernel_budget = 0;
-	for (uint64_t *q = (uint64_t *)kern_lo; q < (uint64_t *)kern_hi; q++) {
+	for (uint64_t *q = (uint64_t *)kern_lo; (uint64_t)q <= kern_hi && kern_hi - (uint64_t)q >= sizeof(*kernel_live); q++) {
 		if (*q == KERNEL_LIVE_MAGIC) {
 			kernel_live = (const struct kernel_live *)q;
 			break;
@@ -406,7 +415,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 			 * the cut: a run that starts on a line it does not have is no run to read the log of)
 			 */
 			print("the boot arguments are %u characters past the %u the kernel takes, from \"%s\": not started\n",
-			    (unsigned)str_len(c), BOOT_LINE_LENGTH - 1, c);
+			    (unsigned)str_len(c), (unsigned)(BOOT_LINE_LENGTH - 1), c);
 			return 0;
 		}
 	}
@@ -424,13 +433,22 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	uint64_t unit_seed = 0;
 	int unit_given = unit_seed_from_args(pi.cmdline, &unit_seed);
 
+#if defined(FAIRLADY_C25)
+	if (!plz_random_bytes(seed, sizeof(seed)) || (!unit_given && !plz_random_bytes(&unit_seed, sizeof(unit_seed)))) {
+		print("STOP: no fresh entropy for XNU\n");
+		return 0;
+	}
+#else
 	entropy(seed, sizeof(seed));
 	if (!unit_given) {
 		entropy((uint8_t *)&unit_seed, sizeof(unit_seed));
 	}
+#endif
 	unit_from_seed(unit_seed, &unit);
+#if !defined(FAIRLADY_C25)
 	print("identity: serial number %s, ECID %x%s\n", unit.serial, unit.ecid,
 	    unit_given ? "" : " (a random one: another device at every boot; identity= keeps one, tools/identity.py)");
+#endif
 	struct identity_view id;
 
 	identity_choose(pi.identity, pi.identity_size, &id);
@@ -482,6 +500,18 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	 * the kernel has no row for gets no access to anything of a phone
 	 */
 	dt_prop_str(&w, "darwin-board", plat->name);
+#ifdef FAIRLADY_C25
+	dt_prop_u32(&w, "fairlady-kgsl-chip", plz_window->kgsl_chip);
+	dt_prop_u32(&w, "fairlady-kgsl-profile", plz_window->kgsl_profile);
+	dt_prop_u32(&w, "fairlady-aa616", plz_window->inputs == PLZ_AA616);
+	/* Published only by the image with the additional AA616 checks.
+	 * No unrestricted SPMI writer in the board's generic spmi node. */
+	if (plz_window->inputs == PLZ_AA616)
+		dt_prop_u32(&w, "fairlady-s3910-power", 0x390);
+	/* The FDT gate verifies the seven TSENS ranges. XNU itself takes the
+	 * first sample for this boot. */
+	dt_prop_u32(&w, "fairlady-tsens", plz_window->io_valid == 1 ? 0x7f : 0);
+#endif
 	/*
 	 * where the kernel is to start its other cores: the PAC keys first (secondary_cpu_entry), when the
 	 * kernel has keys (kernel_pac_setup()). Without, its own reset vector: a core without pointer
@@ -717,7 +747,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	ba->deviceTreeP = dt_pa - slide;
 	ba->deviceTreeLength = dt_len;
 	print("device tree %x len %x, boot_args %x, top %x\n", dt_pa, (uint64_t)dt_len, ba_pa, top);
+#ifndef FAIRLADY_C25
 	print("cmdline: %s\n", ba->commandLine);
+#endif
 	if (kernel_mpidr != this_mpidr) {
 		print("the kernel will run on core %x (this is core %x)\n", kernel_mpidr, this_mpidr);
 	}
@@ -743,6 +775,14 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 
 	/* --- hand off (UEFI is left resident, see loader_save_ctx) ------------ */
 	if (loader_save_ctx() == 0) {
+		/* XNU starts its secondaries via this same entry even when the boot
+		 * CPU is the loader CPU (eight-core boot). Publish the handoff before
+		 * either path, with the complete entry visible to uncached readers. */
+		other_cpu_start.probe_keys_pa = g_probe_keys_pa;
+		psci_by_hvc = PLAT->psci_hvc;
+		clean_dcache((uintptr_t)&other_cpu_start, (uintptr_t)&other_cpu_start + sizeof(other_cpu_start));
+		clean_dcache((uintptr_t)&psci_by_hvc, (uintptr_t)&psci_by_hvc + sizeof(psci_by_hvc));
+		clean_dcache((uintptr_t)&secondary_cpu_entry, (uintptr_t)secondary_cpu_entry_end);
 		/*
 		 * On real hardware (under the Qualcomm hypervisor) dirty data-cache
 		 * lines do not survive the MMU-off round trip. UEFI stays resident,
@@ -750,21 +790,26 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		 * every allocated region in the memory map, then this stack again.
 		 */
 		map_size = sizeof(map_buf);
-		if (!EFI_ERROR(BS->get_memory_map(&map_size, map_buf, &map_key, &desc_size, &desc_ver))) {
+		if (!EFI_ERROR(BS->get_memory_map(&map_size, map_buf, &map_key, &desc_size, &desc_ver)) &&
+		    desc_size >= sizeof(efi_memory_descriptor) && !(desc_size % 8) && map_size <= sizeof(map_buf) &&
+		    !(map_size % desc_size)) {
 			for (uint64_t off = 0; off < map_size; off += desc_size) {
 				efi_memory_descriptor *d = (efi_memory_descriptor *)(map_buf + off);
-				/* loader/boot-services/runtime code and data, ACPI tables; XNU's own window is handled below */
-				if (d->phys_start >= win_base && d->phys_start < win_base + win_size) {
-					continue;
-				}
+				/* LoaderData descriptors can merge at either end of the claim. */
 				if ((d->type >= 1 && d->type <= 6) || d->type == 9 || d->type == 10) {
-					clean_dcache(d->phys_start, d->phys_start + (d->pages << 12));
+					uint64_t lo = d->phys_start, hi = lo + (d->pages << 12);
+					uint64_t end = win_base + win_size;
+					if (lo < win_base) clean_dcache(lo, hi < win_base ? hi : win_base);
+					if (hi > end) clean_dcache(lo > end ? lo : end, hi);
 				}
 			}
 		}
 		uint64_t sp_now = (uint64_t)(uintptr_t)__builtin_frame_address(0);
 		clean_dcache(sp_now - 0x2000, sp_now + 0x2000);
 		flush_dcache(phys_base, top);
+		/* The panic buffer is outside the static kernel and is mapped
+		 * write-combined by PE_create_console. Finish the WB writes first. */
+		flush_dcache(PANIC_LOG_BASE, PANIC_LOG_BASE + PANIC_LOG_SIZE);
 		if (checkpoint == CHECKPOINT_SELFTEST) {
 			/* Do not enter the kernel at all: exercise only the return path. */
 			jump_to_kernel((uint64_t)(uintptr_t)&loader_return_stub, 0);

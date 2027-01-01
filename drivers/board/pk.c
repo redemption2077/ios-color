@@ -403,6 +403,14 @@ static const uint8_t *
 pk_file(const char *name, uint64_t *size)
 {
 	const char *base = strrchr(name, '/') ? strrchr(name, '/') + 1 : name;
+	if (hakios_board_named("fairlady")) {
+		if (strcmp(base, "bd_p1.elf") == 0 || strcmp(base, "bdwlan.elf") == 0) {
+			pk_bd_active = hakios_peach_board_file();
+			return hakios_nw_fw_file("fw", pk_bd_active, size, NULL);
+		}
+		if (strcmp(base, "regdb_xiaomi.bin") == 0 || strcmp(base, "regdb.bin") == 0)
+			return hakios_nw_fw_file("fw", "regdb_fairlady.bin", size, NULL);
+	}
 
 	/* the Ultra's board file is bd_p1.elf; this phone's (Android's own choice, its IPC log) bd_p2.elf. nw_pk_bd=1: bdwlan.elf */
 	if (strcmp(base, "bd_p1.elf") == 0) {
@@ -2533,6 +2541,8 @@ hakios_pk_start(void)
 	uint64_t began = wifi_now(NULL), beat = 0;
 	int err;
 
+	if (hakios_board_named("fairlady") &&
+	    (!hakios_board_has(HAKIOS_HAS_WIFI_PEACH) || !hakios_plz_peach_address(pk_mac))) return ENXIO;
 	pk_note("start [%llu ms]: UniXNU's Peach core on our power, link and DMA", began / 1000);
 	{
 		/* the chip's PDC at the always-on processor, as nw.c / Android's cnss2 send it (only with a known doorbell) */
@@ -2550,7 +2560,8 @@ hakios_pk_start(void)
 		if (modem == 0) {
 			modem = pk_arg("cell", 0);
 		}
-		if (pk_arg("nw_pdc", 1) != 0 && (modem != 0 || pk_arg("adsp", 0) != 0 || pk_arg("adsp_phone", 0) == 2)) {
+		if (!hakios_board_named("fairlady") && pk_arg("nw_pdc", 1) != 0 &&
+		    (modem != 0 || pk_arg("adsp", 0) != 0 || pk_arg("adsp_phone", 0) == 2)) {
 			unsigned taken = 0;
 
 			for (unsigned k = 0; k < sizeof(pdc) / sizeof(pdc[0]); k++) {
@@ -2561,7 +2572,7 @@ hakios_pk_start(void)
 			pk_note("PDC not sent (no known doorbell: cell=1, adsp=1 or adsp_phone=2)");
 		}
 	}
-	pk_read_mac();
+	if (!hakios_board_named("fairlady")) pk_read_mac();
 	peach_station_ht_enable = pk_arg("nw_pk_ht", 1) != 0;
 	peach_station_nss = pk_arg("nw_pk_nss", 2) >= 2 ? 2 : 1;
 	peach_station_he_enable = pk_arg("nw_pk_he", 1) != 0;
@@ -3922,12 +3933,16 @@ static struct hakios_sta_ops pk_station = {
 void
 hakios_pk_ios_init(void)
 {
+	if (hakios_board_named("fairlady")) {
+		if (!hakios_board_has(HAKIOS_HAS_WIFI_PEACH) || !hakios_plz_peach_address(pk_mac)) return;
+	} else {
+		pk_read_mac();
+	}
 	pk_txq = kalloc_data(PK_TXQ * sizeof(*pk_txq), Z_WAITOK | Z_ZERO);
 	if (pk_txq == NULL) {
 		pk_note("no memory for the send queue");
 		return;
 	}
-	pk_read_mac();
 	memcpy(pk_link.address, pk_mac, 6);
 	memcpy(pk_station.address, pk_mac, 6);
 	if (!hakios_net_attach(&pk_link)) {
@@ -3935,6 +3950,7 @@ hakios_pk_ios_init(void)
 		return;
 	}
 	hakios_sta_attach(&pk_station);
+	if (hakios_board_named("fairlady")) return; /* keep the personal address out of the boot log */
 	pk_note("en0 and iOS's Wi-Fi station made (MAC %02x:%02x:%02x:%02x:%02x:%02x); the radio comes up later", pk_mac[0],
 	    pk_mac[1], pk_mac[2], pk_mac[3], pk_mac[4], pk_mac[5]);
 }

@@ -168,6 +168,7 @@
 
 	// Temperature, for a board's thermal { }.
 	thermal {
+		sensor-counts = <16 16>;      // optional number of sensors per TSENS controller, in the same order
 		tsens = <0x0c263000 0x0c265000>; // the TSENS controllers (at most eight), reg "tsens_tm_physical"
 	};
 
@@ -199,6 +200,7 @@
 		gic-redist-size = <0x100000>;   // optional: the redistributors' region; 1 MB (eight cores) if left out
 		gic-redist-stride = <0x20000>;  // optional: the distance between redistributors; as the GIC says if left out
 		uart = <0x09000000>;            // optional: a PL011 for the kernel's serial console (the emulator has one)
+		mpidr = <0 0x100 0x200 0x300 0x400 0x500 0x600 0x700>; // optional, one affinity per core (cpu@... reg)
 		cores = <8>;                    // the cpu@ nodes
 		core-shift = <8>;               // where the core's number is in its reg: 8 for 0x000, 0x100 ..., 0 for 0, 1 ...
 		small-cores = <0x0f>;           // optional: a bit for each core of the lowest capacity-dmips-mhz

@@ -26,6 +26,8 @@
 	// has that part on the same pins and bus (drivers/board/board.h, Documentation/drivers.md):
 	// touch-goodix, touch-ft3658u, touch-ft5x06, speaker-aw88261, haptic-aw86927, imu-lsm6dso, imu-bmi160, torch-pm8350c,
 	// camera-sm7325, wifi-wcn6750, mic-wcd938x, modem-sm7325, bluetooth-wcn-uart
+	// SM8850 options depend on the board wiring. See Documentation/drivers.md.
+	// touch-s3910, gpu-gen8, modem-sm8850, rear-display, camera-sm8850, haptic-cs40l26, wifi-peach, haptic-pmih010x
 	// Documentation/features.md has what each needs written down first; tools/boards.py status NAME says it for
 	// this board.
 	features = <>;
@@ -47,6 +49,7 @@
 	// Holding the processors back when hot (Documentation/thermal.md). Leave the section out until thermal { } and
 	// cpufreq { } are in the SoC file.
 	// thermal {
+		// observe-only;               // TSENS without CPU throttling, instead of floor-mhz
 		// floor-mhz = <1000 1100 1100>; // the slowest each group of cores is held back to: one value for each
 		//                              // group of the SoC file's cpufreq { } domain-cores
 	// };
@@ -60,6 +63,8 @@
 		// volume-up = <0x18d>;         // the GPIO of gpio_keys' volume-up: GPIO n of pinctrl@8800 is 0x88 + n - 1,
 		//                              // on the slave its PMIC is (qcom,pm8350@1: 1)
 		// volume-up-name = "GPIO6 of the PM8350";
+		// volume-up-tlmm = <101>;      // alternate volume-up input on the SoC
+		// volume-down = <0x18d>;       // instead of volume-up or volume-up-tlmm when RESIN is volume up
 	// };
 
 	// The PMIC's real-time clock: a count of seconds that runs on while the phone is off, read once at boot
@@ -278,6 +283,10 @@
 	// The loader (arch/arm64/boot/) under this phone's UEFI, which tells boards apart by the framebuffer the firmware
 	// reports. Needs platform { } in the SoC file. Leave the section out while the phone is started another way.
 	// loader {
+		// no-watchdog;                // leave the inherited watchdog alone
+		// dsu-darwin = <2042368>;     // first Data block in the ios-hyper DSU, in units of 4096 bytes
+		// fb-width = <1216>;           // optional GOP match to distinguish boards using one splash address
+		// fb-height = <2640>;          // optional with fb-width: reject a different GOP mode
 		// fb-base = <0xE1000000>;      // what the loader prints at start: "display W x H at ..." (Documentation/porting.md,
 		//                              // step 3). Only the emulator's board goes without.
 		// log-other-cpu;               // keep notes in the log partition while a kernel starts on another core

@@ -82,6 +82,7 @@
 #include <vm/vm_kern_xnu.h>  /* xnu-12377: the KMA flags and kmem_alloc moved to the internal header */
 #include <sys/board/input.h>
 #include "board.h"
+#include "kconfig.h"
 #include "cache.h"
 #include <sys/board/ipa.h>
 #include <sys/board/nas.h>
@@ -10756,7 +10757,9 @@ static struct probe_client imsa2_probe = { "imsa2", QMI_IMSA, NULL, 0, 0, 0x700 
 static struct probe_client voice2_probe = { "voice2", QMI_VOICE, NULL, 0, 0, 0x800 };
 static struct probe_client imss2_client = { "imss2", 0x12, NULL, 0, 0, 0x900 };
 #define VOICE2_ID_OFFSET        64
+#if CONFIG_MODEM_SM8850
 static bool voice_audio_active[2];
+#endif
 
 static void
 probe_request(struct probe_client *c, uint16_t message, const uint8_t *tlvs, size_t length)
@@ -11110,6 +11113,7 @@ voice_events(const uint8_t *m, size_t length, bool sub2)
 				}
 			}
 		}
+#if CONFIG_MODEM_SM8850
 		/* (12-09 ims11) CALL AUDIO: keep on while EITHER SIM has an active/alerting/held call */
 		{
 			bool audio = false;
@@ -11124,6 +11128,7 @@ voice_events(const uint8_t *m, size_t length, bool sub2)
 			int active_slot = (voice_audio_active[1] && (!voice_audio_active[0] || sub2)) ? 2 : 1;
 			hakios_adsp_voice_slot(any_audio, active_slot);
 		}
+#endif
 	}
 }
 
@@ -11226,12 +11231,16 @@ voice_write(__unused dev_t dev, struct uio *uio, __unused int ioflag)
 		return 0;
 	}
 	if (text[0] == 'S' && text[1] == ' ' && (text[2] == '0' || text[2] == '1')) {
+#if CONFIG_MODEM_SM8850
 		/* (2026-12-11 sip9) iOS's speaker button: "S 1" the loudspeaker, "S 0" the earpiece (sm8850_dsp.c switches) */
 		extern void hakios_adsp_voice_speaker(bool on);
 
 		tell("mpss: voice: SPEAKER %s asked by iOS\n", text[2] == '1' ? "ON" : "OFF");
 		hakios_adsp_voice_speaker(text[2] == '1');
 		return 0;
+#else
+		return ENOTSUP;
+#endif
 	}
 	if (text[0] == 'T' && text[1] == ' ') {
 		uint8_t t[5] = { 0x01, 2, 0, 0, 0 };

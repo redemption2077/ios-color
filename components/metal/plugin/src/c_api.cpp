@@ -18,7 +18,9 @@
 
 #include "hakios-metal/command.hpp"
 #include "hakios-metal/compiler.hpp"
+#ifndef HAKIOS_DEVICE_ONLY
 #include "hakios-metal/fake_gpu.hpp"
+#endif
 #include "hakios-metal/hakios_metal.h"
 #include "hakios-metal/a6xx.hpp"
 #include "hakios-metal/metallib.hpp"
@@ -266,7 +268,9 @@ hakios_metal_device* hakios_metal_open(void) {
     return nullptr;
 }
 
+#ifndef HAKIOS_DEVICE_ONLY
 hakios_metal_device* hakios_metal_open_fake(void) { return deviceOn(std::make_unique<FakeGpu>(true)); }
+#endif
 
 void hakios_metal_close(hakios_metal_device* d) { delete d; }
 

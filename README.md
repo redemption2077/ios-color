@@ -1,133 +1,48 @@
-# ios-hyper
+# ios-hyper · OnePlus 15T
 
-English · [中文](README.zh.md)
+English · [简体中文](README.zh.md)
 
-iOS 27 on the **Xiaomi 17 Pro** (*PANDORA*) and **Xiaomi 17 Pro Max** (*POPSICLE*), Snapdragon 8 Elite Gen 5, next to HyperOS. A boot menu on the
-phone starts either one: HyperOS stays as it is, iOS runs from a storage area of its own.
+Run **iOS 27 alongside ColorOS** on the OnePlus 15T (`fairlady`, PLZ110). This fork adds a third SM8850 device to [melvincarroz/ios-hyper](https://github.com/melvincarroz/ios-hyper), alongside the Xiaomi 17 Pro and 17 Pro Max. It uses the same boot menu, XNU kernel, graphics stack and APFS image builder.
 
-Built on Apple's open-source XNU kernel with what it takes to run Darwin on Qualcomm
-phones and many other open projects: [NOTICE.md](NOTICE.md) credits them all.
+**The 15T boots to the Home Screen.** A physical PLZ110 started iOS from its own storage, opened Settings and returned Home with a swipe. The boot menu also brought the phone back to ColorOS. After installation, neither a computer nor a USB transfer is needed to start iOS from the menu.
 
-**Nothing of Apple's, Xiaomi's or Qualcomm's is in this repository.** You build everything on your own computer from
-files you have: Apple's iOS download (IPSW) and your own phone's firmware, which a script copies off the phone.
+[Build and recovery guide](Documentation/fairlady.md) · [Board package](arch/arm64/boot/dts/fairlady/) · [Report a problem](https://github.com/redemption2077/ios-hyper/issues/new?template=bug.yml)
 
-> This is an experimental, unofficial project. It needs an unlocked bootloader and root. You can always go back to
-> HyperOS as both operating systems co-exist on the device (see the guide), use it at your own risk.
+## Device support
 
-> **Tested on HyperOS 3 (OS3.0.319.0) and HyperOS 4 (OS4.0.8.0, OS4.0.10.0).** Other versions may behave differently. If you are
-> unable to install it on your device, please
-> [open an issue](https://github.com/melvincarroz/ios-hyper/issues/new?template=bug.yml) with your exact HyperOS version
-> (Settings > About phone) and where it stops: an error from a script (its text), no boot menu, the menu but iOS never
-> starts, or straight back to HyperOS.
+Tested on a **16 GB / 512 GB** Chinese-market unit with ColorOS 17.0.2.301 CN01 (C.25), an AA616 panel and Adreno 840 v2. The system image comes from iPhone12,1 build 24A437.
 
-> **WARNING:** A user has reported receiving an account ban after using WeChat. Use WeChat at your own risk.
+| Area | On the 15T |
+| --- | --- |
+| Boot and storage | Mu UEFI menu on A, ColorOS on B. Eight CPU cores, native UFS, a 128 GB Android DSU with APFS System and persistent Data. |
+| Graphics | Turnip and Metal translation, GPU composition, lock screen and SpringBoard. The current profile requests 60 Hz and caps GPU votes at 422 MHz. |
+| Input | S3910 multitouch, Home gesture, tap to wake, power and volume buttons. |
+| In progress | Brightness control, 120 Hz, always-on display, GPU power management, haptics and the side action button. |
+| Unavailable | Wi-Fi, Bluetooth and a reliable battery reading. Audio, cellular, cameras and the remaining sensors still need board work. |
 
-> **WARNING, Apple Account:** signing in uses made-up device details, not those of a real Apple device, and Apple could lock an
-> account for it. With app decryption set up, downloading from the App Store can also authorize the phone as a computer on your
-> account by itself, and an account has only five of those. If you add the optional signing service (`redwood_nacd`), it presents
-> itself to Apple as a Mac. Use an Apple Account you can afford to lose, and at your own risk.
+The Xiaomi feature list and installation instructions apply to those devices. See the [upstream project](https://github.com/melvincarroz/ios-hyper) for their status.
 
-## Start here
+## Build
 
-**[The step-by-step guide](Documentation/ios-hyper-guide.md)**: what you need, how to build, how to install, how to undo.
-
-**On Windows, a program does it with you:** download this project (**Code > Download ZIP**), unpack it and double-click
-`tools\ios-hyper\windows\ios-hyper.cmd`. It checks your PC and phone, downloads iOS from Apple, builds, and asks before every
-step that writes to the phone ([more](Documentation/ios-hyper-guide.md#the-easy-way-on-windows)).
-It is new: its build was tested on a fresh Ubuntu, its phone steps not yet on a real phone, so back up first.
-
-In short:
+For developers with an Apple Silicon Mac, Xcode, a matching IPSW and a rooted, unlocked PLZ110. Follow the [host setup and input checks](Documentation/fairlady.md) first. Run these commands from the repository root while ColorOS is running from B.
 
 ```sh
-tools/ios-hyper/phone/pull-phone.sh ~/ios-hyper-phone      # your phone's files (phone in HyperOS, read only)
-echo "IPSW=$HOME/iPhone12,1_27.0_24A437_Restore.ipsw" >  ios-hyper.conf
-echo "PHONE_PULL=$HOME/ios-hyper-phone"              >> ios-hyper.conf
-./ios-hyper-build.sh                                       # everything else is fetched and built
+export BOARD=fairlady
+export IPSW="$HOME/Downloads/iPhone12,1_27.0_24A437_Restore.ipsw"
+export PHONE_PULL="$PWD/build/ios-hyper/fairlady/coloros"
+bash tools/ios-hyper/phone/pull-phone.sh "$PHONE_PULL"  # once per firmware version
+bash ios-hyper-build.sh
 ```
 
-## What works
+The build produces `boot_a-avb.img`, `system27.apfs` and `SHA256SUMS` in `build/ios-hyper/fairlady/out/`. These files contain material from your device and IPSW. Keep them private.
 
-What changed since the first release, by date: [CHANGELOG.md](CHANGELOG.md).
+> [!WARNING]
+> This is an experimental source port. Installation changes boot storage and can leave the phone unable to start. Check both slots, verify your backups and know how to get back to ColorOS before writing anything. The 15T installer supports a narrow C.25 slot layout. Do not use the Xiaomi installer or copy firmware between slots.
+>
+> Treat credentials and files in iOS as exposed to anyone with access to the device. Avoid personal accounts, payment apps and sensitive data. See [Security](SECURITY.md).
 
-Each item has been checked on the developer's phone, a Xiaomi 17 Pro Max.
+## Development
 
-**Xiaomi 17 Pro:** new. Its support comes from liuran001's [pandora-ios](https://github.com/liuran001/pandora-ios), which runs on that phone. This
-repository's own build for it hasn't been started on a 17 Pro yet, so start it from RAM first (the guide's `test-boot.img`). The cameras and
-the speakers are off on it for now; Bluetooth audio is not affected. [What differs](arch/arm64/boot/dts/pandora/README.md).
+Start with the [15T integration notes](Documentation/fairlady.md) and [contribution guide](CONTRIBUTING.md). The earlier USB experiments are archived. All current device work goes through `BOARD=fairlady` in [ios-hyper-build.sh](ios-hyper-build.sh).
 
-| Area | |
-|---|---|
-| Boot | A boot menu on the phone's startup: HyperOS, iOS, Restart, Shut Down; Volume up/down keys move, Power confirms your selection. No computer needed: iOS starts and runs unplugged. HyperOS is left as it is |
-| Install | iOS's system on the phone's own storage as an Android DSU image (64, 128 or 256 GB, from HyperOS's free space): installed from HyperOS (`gsi_tool`, root), no repartitioning, removed again with `gsi_tool wipe`. iOS's data (apps, photos, settings) is kept between restarts |
-| Display | 120 Hz; the display engine reads iOS's frames directly, with no copy by the processor; rotation. The phone presents itself as an iPhone 18 Pro Max (iPhone19,3): Dynamic Island, the screen's corners, the status bar's layout |
-| Low Power Mode | iOS's switch (Settings > Battery) holds the processor and the GPU back and rests the two fastest cores |
-| Brightness | The brightness slider in Control Center and Settings sets the panel's real brightness |
-| Light Sensor | Auto-Brightness from the phone's ambient light sensor |
-| Touchscreen | Multitouch |
-| Volume / Power Buttons | Volume up and volume down; Power locks and wakes the phone and confirms selections in the boot menu |
-| Vibration / Haptics | The vibration motor: vibrations and haptic feedback |
-| Flashlight | Adjustable brightness; from Control Center or the lock screen |
-| Rear display | The second screen on the back: now playing (music), timer, clock, charging; a Control Center button (tap: on/off, hold: brightness); touch gestures on the rear screen. Mirroring the main screen to it for games is there, off by default (`rear_mirror=2`) |
-| Graphics | The Adreno 840 through Mesa's Turnip (Vulkan): iOS's interface and apps draw with Metal; OpenGL ES apps and games through Mesa's zink |
-| Wi-Fi | The phone's WCN7880 through Linux's ath12k driver and UniXNU's Peach core: joins saved networks by itself after a reset of the Wi-Fi chip; 5 GHz first, with Wi-Fi 6 on 80 MHz |
-| AirDrop | Sending to and receiving from a Mac or an iPhone nearby, over the Wi-Fi chip's second radio while Wi-Fi stays connected on 2.4 GHz; not yet while Wi-Fi is on 5 GHz |
-| Bluetooth | Pairing; Mirroring; Audio to headphones and speakers; Keyboard and controller support |
-| Calls | VoLTE: incoming and outgoing calls, answer, hang up, speakerphone |
-| Cellular | Mobile data (5G/LTE); Sending and receiving SMS through Messages; Cellular and Personal Hotspot rows in Settings |
-| Sound | Speakers both work; Microphone is functional |
-| Cameras | Front camera and the three back cameras (wide, ultra-wide and telephoto, chosen by the zoom) with a custom ISP |
-| Passcode | The lock screen's passcode |
-| Face ID | Enrollment in Settings and unlocking the lock screen with the front camera |
-| Sensors | Rotation, proximity (the screen off at the ear), raise to wake, compass, motion |
-| GPS | The modem's GPS, into iOS's location services for every app |
-| Video | H.264 and HEVC played with software decoding (FFmpeg) |
-| Files | The Files app with persistent storage (On My iPhone) and Recently Deleted |
-| Apps | Decrypted IPAs install directly through an option in wiggle mode on the home screen |
-| Siri | Ask by voice and Siri answers out loud, opens apps and sets timers and alarms, with iOS 27's new look: the light around the screen and the new Siri page in Settings |
-| App Store | Apple's own App Store, right on the phone: sign in on Apple's own page, then get, install and update apps with your Apple ID. Apps you already own show the cloud button. Protected apps open with your own decryption key ([guide](Documentation/appleid-setup-guide.md)) |
-| iCloud | Sign in with your Apple ID directly on the phone, on Apple's own sign-in page. Syncing (Notes, Photos) is not there yet |
-
-## Games
-
-iOS games draw with Metal or with OpenGL ES. On this phone both end up on the Adreno 840 through Mesa's Turnip. All four games below run smoothly at their default frame rates. Several other games were tested and run flawlessly as well, including PUBG Mobile, Hungry Shark Evolution, Roblox, Angry Birds and Subway Surfers.
-
-WARNING: Delta Force suspended my account instantly due to the unusual environment and their strict anti-cheat during testing. Surprisingly, my account on PUBG was sequentially banned as well a week after having played. Beware of playing online games as their anti-cheat detects your jailbroken environment which could trigger an account suspension.
-
-| **Geometry Dash** · OpenGL ES | **Minecraft** · OpenGL ES |
-|---|---|
-| <img src="Documentation/screenshots/games/geometry-dash.jpg" width="420" alt="Geometry Dash"> | <img src="Documentation/screenshots/games/minecraft.jpg" width="420" alt="Minecraft"> |
-
-| **Genshin Impact** · Metal | **Call of Duty: Mobile** · Metal |
-|---|---|
-| <img src="Documentation/screenshots/games/genshin-impact.jpg" width="420" alt="Genshin Impact"> | <img src="Documentation/screenshots/games/call-of-duty.jpg" width="420" alt="Call of Duty: Mobile"> |
-
-### Emulators (JIT)
-
-Emulators run code that they make themselves, which iOS allows only with JIT. Turn it on for each app that needs it:
-
-1. Install the emulator, then open Settings > Xiaomi > JIT and turn it on there.
-2. Close the emulator and open it again. The switch counts from the app's next start.
-
-In Husk, also turn off Settings > Play without JIT. With it on, games stop with an error. Geometry Dash for Android ran well this way. Not solved yet: on our phone, Husk did not show its own window for adding an APK.
-
-JIT lowers the protection of the app it is on for, so turn it on only for apps you trust, and leave it off for games with anti-cheat.
-
-## Not yet
-
-- Apple Intelligence
-- iCloud syncing
-- Pedometer (step counting), NFC reader
-- CarPlay, Touch ID
-
-## Layout
-
-The repository is HakiOS's tree ([Documentation/hakios.md](Documentation/hakios.md) maps it) with what this port adds:
-
-| Path | What |
-|---|---|
-| `ios-hyper-build.sh` | The one build command |
-| `tools/ios-hyper/` | Boot image tools (`mkbase.py`, `mkrecovery.py`, `mkavbfooter.py`); `phone/`: what runs with or on the phone |
-| `external/` | Recipes for the outside projects, each fetched at a pinned version with our patch ([external/README.md](external/README.md)) |
-| `uefi/` | The phone's UEFI: Project Silicium's Mu-Silicium with this port's device package and patches |
-| `arch/arm64/boot/dts/popsicle/` | The phone's device package |
-| `drivers/board/` | The phone's drivers (display, GPU, touch, Wi-Fi, modem, audio, cameras, sensors) |
+Thanks to [ios-hyper](https://github.com/melvincarroz/ios-hyper), HakiOS, the UniXNU community, Project Silicium and the OnePlus kernel developers. [Notices and licences](NOTICE.md) cover the source components and their authors. This repository distributes source only.

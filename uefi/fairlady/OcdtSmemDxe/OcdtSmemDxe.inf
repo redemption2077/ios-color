@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+[Defines]
+  INF_VERSION    = 0x0001001B
+  BASE_NAME      = OcdtSmemDxe
+  FILE_GUID      = 7A5E34ED-7C54-4A82-93C7-4AE63E54E119
+  MODULE_TYPE    = DXE_DRIVER
+  VERSION_STRING = 1.0
+  ENTRY_POINT    = OcdtSmemEntry
+
+[Sources]
+  OcdtSmemDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  QcomPkg/QcomPkg.dec
+
+[LibraryClasses]
+  DebugLib
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+
+[Protocols]
+  gEfiSMEMProtocolGuid
+
+[Depex]
+  gEfiSMEMProtocolGuid

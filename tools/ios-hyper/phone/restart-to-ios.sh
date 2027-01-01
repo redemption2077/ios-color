@@ -7,6 +7,8 @@
 # Then the menu's slot is made active (as the ios-hyper service does) and the phone restarts. Root (KernelSU) needed.
 # Installed as /data/adb/ios-hyper/restart-to-ios.sh by ios-hyper-setup.sh.
 
+# These paths are Xiaomi-only. PLZ110 uses the explicit boot menu switch.
+case $(getprop ro.product.device) in popsicle|pandora) ;; *) echo "Use ios-hyper-switch.sh for the boot menu"; exit 1 ;; esac
 R=${IOS_HYPER_PHONE_ROOT:-}    # (the host test only, slot-test.sh: the phone's paths under a directory of its own)
 LOG=$R/data/adb/ios-hyper.log
 say() { echo "$(date) restart-to-ios: $*" >> $LOG; echo "$*"; }

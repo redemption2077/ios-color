@@ -9,12 +9,12 @@ set -euo pipefail
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-from=()
-[ "${1:-}" = --from ] && from=(--from "${2:?--from needs a repository}")
+from=$UPSTREAM_URL
+[ "${1:-}" = --from ] && from=${2:?--from needs a repository}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-"$KERNEL_DIR/assemble.sh" "${from[@]}" "$work/xnu"
+"$KERNEL_DIR/assemble.sh" --from "$from" "$work/xnu"
 "$KERNEL_DIR/export.sh" --to "$work/out" "$work/xnu" > /dev/null
 diff -r "$OVERLAY" "$work/out/overlay" ||
 	die "kernel/overlay is not what an export of the assembled tree gives (above)"

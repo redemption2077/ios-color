@@ -1,5 +1,7 @@
 # ios-hyper: the step-by-step guide
 
+> For OnePlus 15T, follow the [fairlady guide](fairlady.md). The slot setup, firmware checks and host tools here are Xiaomi-specific.
+
 iOS 27 next to HyperOS on the Xiaomi 17 Pro Max (popsicle) and 17 Pro (pandora). Read it all once before you start.
 
 > **Warning.** This needs an unlocked bootloader and root, it writes to your phone's storage, and it is unofficial and

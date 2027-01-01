@@ -20,9 +20,30 @@
 #include "kernel.h"
 #include "board.h"
 #include "board_table.h"
+#include "kconfig.h"
+#include "fairlady/Gen8Profile.h"
 
 static const struct hakios_board *found;
 static bool looked;
+static uint32_t available;
+
+/* Read the actual KGSL variant carried over from ABL. In particular, the
+ * other C.25 base trees identify an 840 r0, not the driver's 840v2. */
+static bool
+plz110_gen8_profile(void)
+{
+	DTEntry chosen;
+	const void *chip, *profile;
+	unsigned int size;
+	uint32_t id, table;
+	if (!CONFIG_ADRENO_GEN8 || SecureDTLookupEntry(NULL, "/chosen", &chosen) != kSuccess ||
+	    SecureDTGetProperty(chosen, "fairlady-kgsl-chip", &chip, &size) != kSuccess || size != sizeof(id) ||
+	    SecureDTGetProperty(chosen, "fairlady-kgsl-profile", &profile, &size) != kSuccess || size != sizeof(table))
+		return false;
+	memcpy(&id, chip, sizeof(id));
+	memcpy(&table, profile, sizeof(table));
+	return id == PLZ_G8_V2 && table == 1;
+}
 
 /*
  * Is this the board the loader named (/chosen/darwin-board, a string with its end)? The name is the
@@ -51,6 +72,10 @@ hakios_board(void)
 		for (unsigned i = 0; i < hakios_board_count; i++) {
 			if (loader_named(hakios_boards[i].name)) {
 				found = &hakios_boards[i];
+				uint32_t mask = found->features;
+				if (strcmp(found->name, "fairlady") == 0 && !plz110_gen8_profile())
+					mask &= ~(uint32_t)HAKIOS_HAS_GPU_GEN8;
+				available = mask;
 				break;
 			}
 		}
@@ -81,6 +106,7 @@ hakios_peach_board_file(void)
 	if (board != NULL && board->name != NULL && strcmp(board->name, "pandora") == 0) {
 		return "bd_q200.elf";
 	}
+	if (hakios_board_named("fairlady")) return "bd_fairlady.elf";
 	return "bd_p2.elf";
 }
 
@@ -89,7 +115,7 @@ hakios_board_has(uint32_t feature)
 {
 	const struct hakios_board *board = hakios_board();
 
-	return board != NULL && (board->features & feature) != 0;
+	return board != NULL && (available & feature) != 0;
 }
 
 unsigned
@@ -127,7 +153,7 @@ features_text(const struct hakios_board *board, char *text, size_t size)
 
 	text[0] = 0;
 	for (unsigned bit = 0; board != NULL && bit < hakios_feature_count; bit++) {
-		if (board->features & (1u << bit)) {
+		if (available & (1u << bit)) {
 			at += (size_t)snprintf(text + at, size - at, "%s%s", at ? " " : "", hakios_feature_names[bit]);
 			if (at >= size) {
 				break;

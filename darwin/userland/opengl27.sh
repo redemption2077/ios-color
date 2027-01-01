@@ -14,7 +14,13 @@
 set -euo pipefail
 # shellcheck source=../../external/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../external/lib.sh"
-ext_need llvm sdk ldid
+ext_need sdk ldid
+if [ "$(uname -s)" = Darwin ]; then
+	name_tool=$(/usr/bin/xcrun --find install_name_tool)
+else
+	ext_need llvm
+	name_tool=$LLVM/llvm-install-name-tool
+fi
 C=$IOS_REPO/components/opengl
 M=$EXT/osmesa/out
 [ -f "$M/libOSMesa.8.dylib" ] || ext_die "no $M/libOSMesa.8.dylib: external/osmesa/build.sh first"
@@ -35,7 +41,7 @@ assert n >= 1, 'no Turnip path in Mesa'
 open(sys.argv[2], 'wb').write(data.replace(old, new))
 print('  Mesa: %d Turnip path(s) moved to /hakios/lib' % n)
 PY
-"$LLVM/llvm-install-name-tool" -id /hakios/lib/libOSMesa.8.dylib "$A/libOSMesa.8.dylib"
+"$name_tool" -id /hakios/lib/libOSMesa.8.dylib "$A/libOSMesa.8.dylib"
 # (marked ad hoc, as iOS 27 wants a library without a certificate to be)
 "$LDID" -Cadhoc -S "$A/libOSMesa.8.dylib"
 
@@ -50,5 +56,5 @@ $CC -dynamiclib -install_name /hakios/lib/libhakios-opengl.dylib -Wno-unused-par
 "$LDID" -Cadhoc -S "$A/libhakios-openglcore.dylib"
 "$LDID" -Cadhoc -S "$A/libhakios-opengl.dylib"
 for f in libhakios-opengl.dylib libhakios-openglcore.dylib libOSMesa.8.dylib; do
-	echo "  $f: $(file -b "$A/$f" | cut -c1-40), $(stat -c %s "$A/$f") bytes"
+	echo "  $f: $(file -b "$A/$f" | cut -c1-40), $(wc -c < "$A/$f") bytes"
 done

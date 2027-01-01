@@ -22,6 +22,7 @@ struct platform {
 	uint32_t small_cores;            /* a bit for each of the slower cores, by number: "small-core" in the device tree */
 	uint64_t fb_base;                /* the framebuffer the firmware reports (GOP): it tells this device apart */
 	uint32_t fb_width;               /* and its width, where two phones share fb_base (popsicle 1200, pandora 1220); 0: any */
+	uint32_t fb_height;              /* optional further check, in pixels */
 	/*
 	 * The one partition of the phone's storage a write may reach, named "darwin": the port's own. Its
 	 * GPT entry as it was when the port was set up (the board file's storage { }); last_lba 0: the

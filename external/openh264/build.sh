@@ -10,7 +10,8 @@
 set -euo pipefail
 # shellcheck source=../lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
-ext_need llvm sdk git
+ext_archive_tools
+ext_need sdk git
 D=$EXT/openh264
 ext_git https://github.com/cisco/openh264.git 1bca62311e447fd9c39fc93de2c4b96cd5ce971c "$D/src"
 CCSTR="${DYN%% --ld-path*}"          # (the compiler and its flags, without the linker choice)
@@ -39,7 +40,7 @@ for f in "${SRCS[@]}"; do
 	esac || ext_die "openh264: $f did not compile"
 	OBJS+=("$o")
 done
-"$LLVM/llvm-ar" rcs "$D/prefix/lib/libopenh264.a" "${OBJS[@]}"
+"$EXT_AR" rcs "$D/prefix/lib/libopenh264.a" "${OBJS[@]}"
 cp "$S"/codec/api/wels/*.h "$D/prefix/include/wels/"
 cp "$S/LICENSE" "$D/prefix/LICENSE.openh264"
-echo "  openh264: $D/prefix (${#OBJS[@]} files, $(stat -c %s "$D/prefix/lib/libopenh264.a") bytes)"
+echo "  openh264: $D/prefix (${#OBJS[@]} files, $(wc -c < "$D/prefix/lib/libopenh264.a") bytes)"

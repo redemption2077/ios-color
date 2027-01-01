@@ -10,6 +10,11 @@
  *   - exits boot services, turns the MMU off and jumps to the kernel entry
  */
 #include "efi.h"
+#ifdef FAIRLADY_C25
+#include "../../../uefi/fairlady/Handoff.h"
+#define PAYLOAD_BASE PLZ_PHONE_PAYLOAD
+static const struct plz_report *const plz_window = (const struct plz_report *)PLZ_PHONE_INFO;
+#endif
 /* who Darwin shall think we are: from the iPhone's own device tree (mkidentity.py). LOADER_IDENTITY (build.sh) names
  * another such header, for a Darwin whose files are another iPhone's */
 #ifdef LOADER_IDENTITY
@@ -51,7 +56,10 @@
 #include "src/nvram.c"            /* the NVRAM image the kernel is given */
 #include "src/unit.c"             /* this unit's identity: serial numbers, ECID, addresses, from one seed */
 #include "src/window.c"           /* the kernel's memory: the firmware's map and the block chosen from it */
-#include "src/pac.c"              /* pointer authentication of the kernel image: keys, and the image's pointers signed */
+#if defined(FAIRLADY_C25)
+#include "src/fairlady_cpu.h"
+#endif
+#include "src/pac.c"              /* same selection as the call in run_kernel */
 #include "src/run.c"              /* the kernel loaded, given its device tree and boot arguments, and run */
 #include "src/usb.c"              /* the USB command channel: a small server of the fastboot protocol */
 #include "src/dsu_write.c"        /* the system image written through its extents, and nowhere else */
@@ -93,7 +101,8 @@ efi_main(efi_handle image, efi_system_table *st)
 		 * the width tells them apart. A board that names its width wins over one that does not. */
 		const struct platform *any_width = NULL;
 		for (unsigned i = 0; i < sizeof(platforms) / sizeof(platforms[0]); i++) {
-			if (platforms[i]->fb_base != SCREEN.base)
+			if (platforms[i]->fb_base != SCREEN.base ||
+			    (platforms[i]->fb_height && platforms[i]->fb_height != SCREEN.height))
 				continue;
 			if (platforms[i]->fb_width == SCREEN.width) {
 				PLAT = platforms[i];
@@ -114,6 +123,15 @@ efi_main(efi_handle image, efi_system_table *st)
 		print("display %d x %d at %x\n", (uint64_t)SCREEN.width, (uint64_t)SCREEN.height, SCREEN.base);
 	}
 	print("platform %s\n", PLAT->name);
+#ifdef FAIRLADY_C25
+	if (!str_eq(PLAT->name, "fairlady") || SCREEN.stride != 4864 ||
+	    plz_window->magic != PLZ_MAGIC || plz_window->version != PLZ_VERSION || plz_window->decision != PLZ_OK) {
+#else
+	if (str_eq(PLAT->name, "fairlady")) {
+#endif
+		print("ios-hyper: loader and PLZ110 firmware do not match\n");
+		return EFI_ERROR_BIT | 3;
+	}
 
 	install_exception_hook();
 	wdt_arm();

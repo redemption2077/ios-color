@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# ios-hyper-switch.sh (2026-12-12) -- run as root on HyperOS: make the iOS boot menu's slot active, then restart.
+# ios-hyper-switch.sh -- run as root on Android: make the iOS boot menu's slot active, then restart.
 # (the slot HyperOS does not run from: b, or a when HyperOS runs from b)
 #   sh ios-hyper-switch.sh          switch and restart now
 #   sh ios-hyper-switch.sh --no-reboot   switch only (the next restart shows the menu)
@@ -17,6 +17,26 @@ case $(getprop ro.boot.slot_suffix) in
 esac
 [ "$(dd if=$R/dev/block/by-name/boot_$M bs=1M skip=8 count=1 2>/dev/null | head -c 8)" = IOSHBOOT ] ||
 	die "boot_$M does not hold the boot menu (run ios-hyper-setup.sh first)"
+case $(getprop ro.product.device) in
+	popsicle|pandora) ;;
+	OP64DDL1)
+		[ "$M" = a ] && [ "$(getprop ro.product.model)" = PLZ110 ] &&
+			[ "$(getprop ro.boot.prjname)" = 25821 ] &&
+			[ "$(getprop ro.build.version.ota)" = PLZ110_11.C.25_1250_202612042338 ] &&
+			[ "$(getprop ro.boot.vbmeta.device_state)" = unlocked ] ||
+			die "expected unlocked PLZ110 C.25 running from B"
+		[ "$(dd if="$R/dev/block/by-name/boot_a" bs=4096 skip=2048 count=1 2>/dev/null | dd bs=1 skip=64 count=19 2>/dev/null)" = "ios-hyper fairlady " ] ||
+			die "boot_a has no fairlady menu"
+		[ "$(getprop ro.gsid.image_running)" != 1 ] &&
+			[ "$(cat "$R/metadata/gsi/dsu/active")" = ioshyper ] &&
+			[ -f "$R/metadata/gsi/dsu/ioshyper/complete" ] &&
+			[ "$(gsi_tool status | sed -n '2p')" = disabled ] || die "expected the disabled ios-hyper DSU"
+		slot_value() { service call "$S" "$@" | sed -n 's/.*00000000 \(0000000[0-9]\).*/\1/p'; }
+		[ "$(slot_value 1)" = 00000001 ] && [ "$(slot_value 2)" = 00000001 ] &&
+			[ "$(slot_value 4)" = 00000000 ] && [ "$(slot_value 6 i32 1)" = 00000001 ] &&
+			[ "$(slot_value 7 i32 1)" = 00000001 ] || die "need a healthy, active ColorOS B and no OTA" ;;
+	*) die "unsupported device" ;;
+esac
 service call $S 9 i32 $N > /dev/null
 ACTIVE=$(service call $S 1 | sed -n 's/.*00000000 \(0000000[01]\).*/\1/p')
 [ "$ACTIVE" = "0000000$N" ] || die "slot $M did not become active (getActiveBootSlot: $ACTIVE)"

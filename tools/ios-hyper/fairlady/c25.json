@@ -1,0 +1,26 @@
+{
+  "partitions": {
+    "boot": {
+      "bytes": 100663296,
+      "sha256": "243d55284f0a30f9d76bd8389a41f1167c79cd499ad76a9571f1a8395abf52d0"
+    },
+    "vendor_boot": {
+      "bytes": 100663296,
+      "sha256": "e8fb3d3db0563ea581b845c7aed66b94305511186483d9084bce87c6ba3b1a86"
+    },
+    "dtbo": {
+      "bytes": 25165824,
+      "sha256": "88514976a6962ef34a529336ebde7eed911d9697df9c82aca6f5ab2858bdaf4a"
+    },
+    "uefi": {
+      "bytes": 2797568,
+      "sha256": "c6bfe2670251c9197cc17bbdb9cf1dafc85ea47fd437bdd28e427e3f65bc89ed"
+    }
+  },
+  "gpu": {
+    "gen80200_aqe.fw": "e5c3ac2a5e2faf3a240479caf17c4c8d41a33a52786022d2cba0e4de411003a1",
+    "gen80200_gmu.bin": "259c6a9f3b59333da4d99a966dc313853b571989b35022464ceb38e9aaef4e8c",
+    "gen80200_sqe.fw": "cc4d416207c3a3553d5def208c77abcd50d7cf7948a12045247160a6600e65a9",
+    "gen80200_zap.mbn": "d3d7a9d6cbc1a6df717b58afd033f063703f9382040a1c82e0854b9a9223459c"
+  }
+}

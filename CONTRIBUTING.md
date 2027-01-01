@@ -1,17 +1,14 @@
 # Contributing
 
-Improvements are welcome: open an [issue](https://github.com/melvincarroz/ios-hyper/issues) for a problem or an idea, or a pull request with a change.
+This fork maintains the OnePlus 15T port on top of [ios-hyper](https://github.com/melvincarroz/ios-hyper).
+Report problems [here](https://github.com/redemption2077/ios-hyper/issues). Include the board, firmware and commit,
+a short reproduction and what you actually observed. Use [private reports](SECURITY.md) for security concerns.
 
-- **Say what you tested, and on what.** This repository is the port to one phone, the Xiaomi 17 Pro Max
-  (*popsicle*). In the pull request, say what you changed, why, and whether you saw it work on that phone (and what
-  you could not check). "It compiles" and "it works on the phone" are different things.
-- **Never include** files of Apple's (anything from an IPSW), Xiaomi's or Qualcomm's (firmware, blobs, the phone's
-  calibration or partitions), built output, or anything personal (accounts, keys, logs with your phone's identity,
-  your Wi-Fi). The build makes all of those from each user's own files; `tools/check-publishable.sh` looks for them.
-- **The automatic check must pass.** It runs on every pull request (the *Checks* tab); the same as `make check` below.
-- Keep a change small and about one thing: it is easier to review and to take.
-
-The rest of this page is HakiOS's (this repository is built on it): how its checks and its parts work.
+- Start with [the 15T guide](Documentation/fairlady.md). Keep the shared SM8850 code common and the device-specific
+  checks in the board package or driver. A change to shared code should preserve both Xiaomi configurations.
+- Keep each change focused. Say which host checks passed, which artifacts you built and which features you used on a phone.
+- Keep vendor and Apple files, partition images, identity material and raw logs local. Run
+  `tools/check-publishable.sh` before sharing a branch. Include credit and licence information for imported code.
 
 ## Before you send anything
 
@@ -32,7 +29,7 @@ HakiOS' files. There are none now: keep it so.
 
 | The change | Goes in | Then |
 | --- | --- | --- |
-| A new phone, or a value of an existing one | Its device package on the `devices` branch: `NAME/board.dts`, with its README and notes. Not `arch/arm64/boot/dts/NAME` on the main branch, which git ignores there. | `tools/boards.py check`, with the package in `arch/arm64/boot/dts/` of a checkout of the main branch (`tools/device.py add NAME --from DIR` copies it there from a directory and checks it) |
+| A device or its configuration | The device package in `arch/arm64/boot/dts/NAME/`. The three shipped boards live on main. Keep experimental packages local until reviewed. | `tools/boards.py check` and `python3 workbench/boards_test.py` |
 | A new SoC, or a value of an existing one | `NAME/soc.dtsi` of each package with that chip | `tools/boards.py check` |
 | A driver, or anything else HakiOS adds to the kernel | `kernel/overlay/` | — |
 | A change to one of Apple's files | An assembled tree, then `kernel/export.sh` | Never edit `kernel/patches/*.patch` by hand: `kernel/verify.sh` rejects it. |
@@ -86,11 +83,10 @@ its source named in a comment.
 C in the kernel follows the files around it: tabs, the comment above the code explains *why*, a
 driver starts with a comment that says what the hardware is and where each number comes from (`.clang-format` is
 that style for an editor: a start for new files, and for the lines a change touches). Shell
-scripts in `kernel/`, `workbench/` and `tools/` pass `shellcheck`. Python needs nothing outside the
-standard library.
+scripts in `kernel/`, `workbench/` and `tools/` pass `shellcheck`. The fairlady build's Python dependencies are listed in the [device guide](Documentation/fairlady.md).
 
 ## Reports
 
-A run on a phone, good or bad, has its form ("A run on a phone": what `tools/logcheck.py` said, what was seen);
-something that does not work, "Something does not work". A security problem is reported privately:
-[SECURITY.md](SECURITY.md).
+Use the [bug form](https://github.com/redemption2077/ios-hyper/issues/new?template=bug.yml) for hardware, build or
+installation failures. For a boot issue, include the last visible stage and whether the menu could return to Android.
+A short redacted excerpt is usually enough.

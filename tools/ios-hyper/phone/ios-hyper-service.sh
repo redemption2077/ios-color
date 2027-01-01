@@ -5,6 +5,8 @@
 # Picking HyperOS in the menu made that slot unbootable for that one start. Nothing is done if its boot partition does not
 # hold the menu (the "IOSHBOOT" bundle at 8 MiB: after a HyperOS update it may hold a HyperOS, old or new) or the file
 # /data/adb/ios-hyper.off exists (plain HyperOS starts until it is removed).
+# These paths are Xiaomi-only. PLZ110 uses the explicit boot menu switch.
+case $(getprop ro.product.device) in popsicle|pandora) ;; *) exit 0 ;; esac
 S=android.hardware.boot.IBootControl/default
 R=${IOS_HYPER_PHONE_ROOT:-}    # (the host test only, slot-test.sh: the phone's paths under a directory of its own)
 LOG=$R/data/adb/ios-hyper.log

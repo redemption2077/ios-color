@@ -48,10 +48,12 @@ enum {
 	CTX_X18, CTX_X19, /* ... x30 */
 	CTX_LOG_PA = CTX_X19 + 12, CTX_LOG_LEN, CTX_REASON, CTX_ESR, CTX_ELR, CTX_FAR, CTX_LR, CTX_KSP,
 	CTX_TPIDR_EL1, CTX_TPIDR_EL0, CTX_TPIDRRO_EL0, CTX_SP_EL0, CTX_CONTEXTIDR, CTX_MDSCR, CTX_FPCR, CTX_FPSR,
-	CTX_ICC_PMR, CTX_ICC_IGRPEN1, CTX_ICC_BPR1, CTX_COUNT
+	CTX_ICC_PMR, CTX_ICC_IGRPEN1, CTX_ICC_BPR1, CTX_TTBR1, CTX_COUNT
 };
+_Static_assert(CTX_TTBR1 * sizeof(uint64_t) == 368, "loader context asm offset");
+_Static_assert(CTX_LOG_PA * sizeof(uint64_t) == 216 && CTX_REASON * sizeof(uint64_t) == 232, "return context ABI");
 uint64_t loader_ctx[CTX_COUNT];
-int loader_save_ctx(void);
+int loader_save_ctx(void) __attribute__((returns_twice));
 void loader_return_stub(void);
 
 __asm__ (
@@ -62,6 +64,7 @@ __asm__ (
         "  adrp x10, loader_ctx\n"
         "  add  x10, x10, :lo12:loader_ctx\n"
         "  mrs x9, ttbr0_el1\n   str x9, [x10, #0]\n"
+        "  mrs x9, ttbr1_el1\n   str x9, [x10, #368]\n"
         "  mrs x9, tcr_el1\n     str x9, [x10, #8]\n"
         "  mrs x9, mair_el1\n    str x9, [x10, #16]\n"
         "  mrs x9, sctlr_el1\n   str x9, [x10, #24]\n"
@@ -117,6 +120,7 @@ __asm__ (
         "  adrp x10, loader_ctx\n"
         "  add  x10, x10, :lo12:loader_ctx\n"
         "  ldr x9, [x10, #0]\n   msr ttbr0_el1, x9\n"
+        "  ldr x9, [x10, #368]\n msr ttbr1_el1, x9\n"
         "  ldr x9, [x10, #8]\n   msr tcr_el1, x9\n"
         "  ldr x9, [x10, #16]\n  msr mair_el1, x9\n"
         "  ldr x9, [x10, #32]\n  msr vbar_el1, x9\n"
@@ -193,6 +197,7 @@ jump_to_kernel(uint64_t entry, uint64_t boot_args_pa)
                 "isb\n"
                 "mov x0, %1\n"
                 "br %0\n"
-                : : "r" (entry), "r" (boot_args_pa) : "x0", "x2", "x3");
+                : : "r" (entry), "r" (boot_args_pa)
+                : "x0", "x2", "x3", "memory");
 	__builtin_unreachable();
 }

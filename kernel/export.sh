@@ -52,7 +52,8 @@ tree_git "$D" add -A .
 
 mkdir -p "$work/overlay" "$work/patches"
 unclaimed=
-declare -A files_of
+# macOS /bin/bash 3.2 lacks associative arrays and mapfile.
+mkdir "$work/files"
 while IFS=$'\t' read -r status file; do
 	case "$status" in
 	A)
@@ -66,7 +67,7 @@ while IFS=$'\t' read -r status file; do
 		;;
 	*)
 		if patch=$(patch_for "$file"); then
-			files_of[$patch]+="$file"$'\n'
+			printf '%s\n' "$file" >> "$work/files/$patch"
 		else
 			unclaimed+="  $file"$'\n'
 		fi
@@ -77,8 +78,9 @@ done < <(tree_git "$D" diff --cached --no-renames --name-status upstream)
 $unclaimed"
 
 for patch in $(series_patches); do
-	[ -n "${files_of[$patch]:-}" ] || continue
-	mapfile -t files < <(printf '%s' "${files_of[$patch]}")
+	[ -s "$work/files/$patch" ] || continue
+	files=()
+	while IFS= read -r file; do files+=("$file"); done < "$work/files/$patch"
 	# (without the "index" lines: their hashes are abbreviated by how many objects a clone has)
 	tree_git "$D" diff --cached --no-color --no-ext-diff --no-textconv --no-renames -U3 \
 		--src-prefix=a/ --dst-prefix=b/ upstream -- "${files[@]}" |

@@ -31,6 +31,14 @@ struct boot_args {
 	uint64_t memSizeActual;
 };
 
+/* XNU 12377.121.6 with the HakiOS boot.h overlay (verified on both builds). */
+_Static_assert(sizeof(struct boot_args) == 736, "boot_args layout");
+_Static_assert(offsetof(struct boot_args, video) == 40, "boot video ABI");
+_Static_assert(offsetof(struct boot_args, deviceTreeP) == 96, "ADT ABI");
+_Static_assert(offsetof(struct boot_args, commandLine) == 108, "boot arguments ABI");
+_Static_assert(offsetof(struct boot_args, bootFlags) == 720, "boot flags ABI");
+_Static_assert(offsetof(struct boot_args, memSizeActual) == 728, "RAM size ABI");
+
 #define MH_MAGIC_64      0xFEEDFACFu
 #define LC_SEGMENT_64    0x19
 #define LC_UNIXTHREAD    0x5

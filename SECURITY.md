@@ -12,6 +12,6 @@ Keep backups off the phone. Do not publish IPSW files, system images, calibratio
 
 ## Reporting a problem
 
-Use [private vulnerability reporting](https://github.com/redemption2077/ios-hyper/security/advisories/new) for unexpected access to data, a kernel security problem or a tool that could write outside its intended scope. Include the commit, device, firmware and a minimal description of the affected operation. Keep sensitive material out of public issues.
+Use [private vulnerability reporting](https://github.com/redemption2077/ios-color/security/advisories/new) for unexpected access to data, a kernel security problem or a tool that could write outside its intended scope. Include the commit, device, firmware and a minimal description of the affected operation. Keep sensitive material out of public issues.
 
-Use [Issues](https://github.com/redemption2077/ios-hyper/issues) for ordinary compatibility and build problems.
+Use [Issues](https://github.com/redemption2077/ios-color/issues) for ordinary compatibility and build problems.

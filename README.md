@@ -1,48 +1,56 @@
-# ios-hyper · OnePlus 15T
+<p align="center">
+  <a href="Documentation/assets/fairlady-settings.webp">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="Documentation/assets/ios-color-dark.webp">
+      <img src="Documentation/assets/ios-color-light.webp" alt="ios-color · iOS 27 Settings running on a OnePlus 15T" width="100%">
+    </picture>
+  </a>
+</p>
 
-English · [简体中文](README.zh.md)
+<p align="center">
+  <a href="README.zh.md">简体中文</a> &nbsp;·&nbsp;
+  <a href="Documentation/fairlady.md"><strong>Build guide</strong></a> &nbsp;·&nbsp;
+  <a href="arch/arm64/boot/dts/fairlady/">Hardware</a> &nbsp;·&nbsp;
+  <a href="https://github.com/redemption2077/ios-color/issues/new?template=bug.yml">Issues</a>
+</p>
 
-Run **iOS 27 alongside ColorOS** on the OnePlus 15T (`fairlady`, PLZ110). This fork adds a third SM8850 device to [melvincarroz/ios-hyper](https://github.com/melvincarroz/ios-hyper), alongside the Xiaomi 17 Pro and 17 Pro Max. It uses the same boot menu, XNU kernel, graphics stack and APFS image builder.
+**ios-color** adds the **OnePlus 15T** (`fairlady`) to [ios-hyper](https://github.com/melvincarroz/ios-hyper). Choose iOS 27 or ColorOS from the slot A boot menu. iOS starts from internal storage without a computer and keeps your data across restarts.
 
-**The 15T boots to the Home Screen.** A physical PLZ110 started iOS from its own storage, opened Settings and returned Home with a swipe. The boot menu also brought the phone back to ColorOS. After installation, neither a computer nor a USB transfer is needed to start iOS from the menu.
+## On the OnePlus 15T
 
-[Build and recovery guide](Documentation/fairlady.md) · [Board package](arch/arm64/boot/dts/fairlady/) · [Report a problem](https://github.com/redemption2077/ios-hyper/issues/new?template=bug.yml)
+PLZ110 (China) · 16 GB / 512 GB · ColorOS 17.0.2.301 CN01 · [Device photo](Documentation/assets/fairlady-settings.webp)
 
-## Device support
-
-Tested on a **16 GB / 512 GB** Chinese-market unit with ColorOS 17.0.2.301 CN01 (C.25), an AA616 panel and Adreno 840 v2. The system image comes from iPhone12,1 build 24A437.
-
-| Area | On the 15T |
+| Area | Verified on C.25 |
 | --- | --- |
-| Boot and storage | Mu UEFI menu on A, ColorOS on B. Eight CPU cores, native UFS, a 128 GB Android DSU with APFS System and persistent Data. |
-| Graphics | Turnip and Metal translation, GPU composition, lock screen and SpringBoard. The current profile requests 60 Hz and caps GPU votes at 422 MHz. |
-| Input | S3910 multitouch, Home gesture, tap to wake, power and volume buttons. |
-| In progress | Brightness control, 120 Hz, always-on display, GPU power management, haptics and the side action button. |
-| Unavailable | Wi-Fi, Bluetooth and a reliable battery reading. Audio, cellular, cameras and the remaining sensors still need board work. |
+| Boot | Mu UEFI menu on slot A, ColorOS on B. All eight CPU cores online. |
+| Storage | Native UFS, 128 GB Android DSU, APFS System and persistent Data. |
+| Graphics | Adreno 840 v2, Turnip and Metal translation drive the AA616 display. The build requests 60 Hz and caps the GPU at 422 MHz. |
+| Input | Open Settings and swipe back to the Home Screen. S3910 multitouch, tap to wake, power and volume buttons work. |
 
-The Xiaomi feature list and installation instructions apply to those devices. See the [upstream project](https://github.com/melvincarroz/ios-hyper) for their status.
+**Next up** · Brightness control, 120 Hz, always-on display, GPU power management, haptics and the left action button.
 
-## Build
+**Still missing** · Wi-Fi, Bluetooth, accurate battery readings, audio, cellular, cameras and other sensors.
 
-For developers with an Apple Silicon Mac, Xcode, a matching IPSW and a rooted, unlocked PLZ110. Follow the [host setup and input checks](Documentation/fairlady.md) first. Run these commands from the repository root while ColorOS is running from B.
+## Build from source
+
+> [!WARNING]
+> This port is experimental. Installation changes boot storage. Verify your backups and [recovery steps](Documentation/fairlady.md#updates-and-recovery) first. Keep sensitive data and personal accounts off this device. [Security notes](SECURITY.md)
+
+Start with the **[OnePlus 15T guide](Documentation/fairlady.md)** for host setup, firmware checks, installation and data-preserving updates. You need an Apple Silicon Mac with Xcode, the iPhone12,1 IPSW for 24A437 and an unlocked, rooted PLZ110 running ColorOS on B.
 
 ```sh
 export BOARD=fairlady
 export IPSW="$HOME/Downloads/iPhone12,1_27.0_24A437_Restore.ipsw"
 export PHONE_PULL="$PWD/build/ios-hyper/fairlady/coloros"
+
 bash tools/ios-hyper/phone/pull-phone.sh "$PHONE_PULL"  # once per firmware version
 bash ios-hyper-build.sh
 ```
 
-The build produces `boot_a-avb.img`, `system27.apfs` and `SHA256SUMS` in `build/ios-hyper/fairlady/out/`. These files contain material from your device and IPSW. Keep them private.
+These commands read the phone's files and build locally. The output directory `build/ios-hyper/fairlady/out/` contains `boot_a-avb.img`, `system27.apfs` and `SHA256SUMS`. Keep your images and firmware private. Xiaomi owners should follow the [upstream guide](https://github.com/melvincarroz/ios-hyper#start-here).
 
-> [!WARNING]
-> This is an experimental source port. Installation changes boot storage and can leave the phone unable to start. Check both slots, verify your backups and know how to get back to ColorOS before writing anything. The 15T installer supports a narrow C.25 slot layout. Do not use the Xiaomi installer or copy firmware between slots.
->
-> Treat credentials and files in iOS as exposed to anyone with access to the device. Avoid personal accounts, payment apps and sensitive data. See [Security](SECURITY.md).
+## Contributing
 
-## Development
+The port shares the SM8850 drivers and build pipeline with the Xiaomi 17 Pro and Pro Max. Start with the [board notes](arch/arm64/boot/dts/fairlady/README.md) and [contribution guide](CONTRIBUTING.md). Device reports are most useful with the exact firmware, commit and steps to reproduce.
 
-Start with the [15T integration notes](Documentation/fairlady.md) and [contribution guide](CONTRIBUTING.md). The earlier USB experiments are archived. All current device work goes through `BOARD=fairlady` in [ios-hyper-build.sh](ios-hyper-build.sh).
-
-Thanks to [ios-hyper](https://github.com/melvincarroz/ios-hyper), HakiOS, the UniXNU community, Project Silicium and the OnePlus kernel developers. [Notices and licences](NOTICE.md) cover the source components and their authors. This repository distributes source only.
+Built on [ios-hyper](https://github.com/melvincarroz/ios-hyper), HakiOS, UniXNU, Project Silicium and the work of the OnePlus kernel community. [Credits and licences](NOTICE.md)

@@ -1,48 +1,56 @@
-# ios-hyper · 一加 15T
+<p align="center">
+  <a href="Documentation/assets/fairlady-settings.webp">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="Documentation/assets/ios-color-dark.webp">
+      <img src="Documentation/assets/ios-color-light.webp" alt="ios-color · 一加 15T 运行 iOS 27 的「设置」页面实拍" width="100%">
+    </picture>
+  </a>
+</p>
 
-[English](README.md) · 简体中文
+<p align="center">
+  <a href="README.md">English</a> &nbsp;·&nbsp;
+  <a href="Documentation/fairlady.zh.md"><strong>构建指南</strong></a> &nbsp;·&nbsp;
+  <a href="arch/arm64/boot/dts/fairlady/">设备配置</a> &nbsp;·&nbsp;
+  <a href="https://github.com/redemption2077/ios-color/issues/new?template=bug.yml">反馈</a>
+</p>
 
-让一加 15T（`fairlady`，国行 PLZ110）在保留 ColorOS 的同时运行 **iOS 27**。本仓库是 [melvincarroz/ios-hyper](https://github.com/melvincarroz/ios-hyper) 的 fork，在小米 17 Pro 和 17 Pro Max 之外增加第三款 SM8850 设备，共用上游的启动菜单、XNU 内核、图形栈和 APFS 构建工具。
-
-**一加 15T 已从机内存储启动到 iOS 桌面。** 实机可以打开「设置」、从底部上滑回桌面，也能通过启动菜单返回 ColorOS。安装完成后，从菜单启动 iOS 无需连接电脑或通过 USB 传输系统盘。
-
-[构建与恢复](Documentation/fairlady.zh.md) · [设备配置](arch/arm64/boot/dts/fairlady/) · [反馈问题](https://github.com/redemption2077/ios-hyper/issues/new?template=bug.yml)
+**ios-color** 是 [ios-hyper](https://github.com/melvincarroz/ios-hyper) 的一加 15T（`fairlady`）移植版。在 A 槽启动菜单中可选择 iOS 27 或 ColorOS。iOS 直接从手机存储启动，无需连接电脑，重启后保留数据。
 
 ## 适配进度
 
-实测机型为国行 **16 GB + 512 GB**，ColorOS 17.0.2.301 CN01（C.25），AA616 面板，Adreno 840 v2。iOS 用户态来自 iPhone12,1 的 24A437。
+国行 PLZ110 · 16 GB + 512 GB · ColorOS 17.0.2.301 CN01　[查看实机照片](Documentation/assets/fairlady-settings.webp)
 
-| 模块 | 当前状态 |
-| --- | --- |
-| 启动与存储 | A 槽 Mu UEFI 菜单，B 槽 ColorOS。八核、原生 UFS、128 GB Android DSU、APFS 系统卷和持久化 Data。 |
-| 图形 | Turnip、Metal 转译、GPU 合成、锁屏和 SpringBoard。当前配置请求 60 Hz，GPU 请求上限 422 MHz。 |
-| 输入 | S3910 多点触控、上滑回桌面、轻点唤醒、电源键和音量键。 |
-| 优先适配 | 控制中心亮度、120 Hz、息屏显示（AOD）、GPU 调频、振动和左侧快捷键。 |
-| 尚未接通 | Wi-Fi、蓝牙、电池真实读数。音频、蜂窝通信、相机和其他传感器仍需板级适配。 |
+| &nbsp;模&#8288;块&nbsp; | C.25 实机表现 |
+| :---: | --- |
+| 启动 | A 槽运行 Mu UEFI 启动菜单，B 槽保留 ColorOS。八个 CPU 核心均已上线。 |
+| 存储 | 原生 UFS、128 GB Android DSU、APFS 系统卷和持久化 Data。 |
+| 图形 | AA616 面板、Adreno 840 v2、Turnip、Metal 转译与 GPU 合成。当前配置为 60 Hz，GPU 上限 422&nbsp;MHz。 |
+| 交互 | 可从桌面打开「设置」并上滑返回。支持锁屏、S3910 多点触控、轻点唤醒和电源、音量键。 |
 
-小米机型的功能状态和安装方式见[上游仓库](https://github.com/melvincarroz/ios-hyper)。
+**优先适配** · 控制中心亮度、120 Hz、息屏显示（AOD）、GPU 调频、振动和左侧快捷键。
 
-## 构建
+**尚未接通** · Wi-Fi、蓝牙、真实电量、音频、蜂窝通信、相机及其他传感器。
 
-需要 Apple Silicon Mac、Xcode、匹配的 IPSW，以及已解锁并取得 root 权限的 PLZ110。先按[构建指南](Documentation/fairlady.zh.md)准备环境。手机运行在 ColorOS B 槽时，从仓库根目录执行以下命令。
+## 从源码构建
+
+> [!WARNING]
+> 本项目仍在开发中。安装会改写启动分区，请先核验备份和[恢复方式](Documentation/fairlady.zh.md#保留数据更新与恢复)。请勿使用个人主账号或存放敏感数据。详见[安全说明](SECURITY.md)。
+
+先阅读**[一加 15T 构建与安装指南](Documentation/fairlady.zh.md)**，其中包含环境准备、固件检查、安装和保留数据更新。需要 Apple Silicon Mac、Xcode、iPhone12,1 的 24A437 IPSW，以及一台已解锁、已 root 且运行在 ColorOS B 槽的 PLZ110。
 
 ```sh
 export BOARD=fairlady
 export IPSW="$HOME/Downloads/iPhone12,1_27.0_24A437_Restore.ipsw"
 export PHONE_PULL="$PWD/build/ios-hyper/fairlady/coloros"
-bash tools/ios-hyper/phone/pull-phone.sh "$PHONE_PULL"  # 同一版本只需提取一次
+
+bash tools/ios-hyper/phone/pull-phone.sh "$PHONE_PULL"  # 同一固件只需提取一次
 bash ios-hyper-build.sh
 ```
 
-产物位于 `build/ios-hyper/fairlady/out/`，包括 `boot_a-avb.img`、`system27.apfs` 和 `SHA256SUMS`。镜像含有来自本机固件和 IPSW 的内容，请仅在本地使用。
-
-> [!WARNING]
-> 当前版本供开发者使用。安装会改写启动分区，操作失误可能导致手机无法启动。写入前先核对两槽固件、备份和恢复方法。15T 安装器仅接受已验证的 C.25 槽位组合，请勿照搬小米的安装步骤或跨槽复制固件。
->
-> iOS 中保存的凭据和文件可能被持有设备的人读取。请勿使用个人主账号、支付应用或存放敏感数据。详见[安全说明](SECURITY.md)。
+以上命令只读提取手机文件，在电脑上完成构建。产物位于 `build/ios-hyper/fairlady/out/`，包括 `boot_a-avb.img`、`system27.apfs` 和 `SHA256SUMS`。请将固件和镜像留在本机。小米机型请使用[上游指南](https://github.com/melvincarroz/ios-hyper#start-here)。
 
 ## 参与开发
 
-从 [15T 移植说明](Documentation/fairlady.zh.md)和[贡献指南](CONTRIBUTING.md)开始。早期 USB 实验已归档，后续设备适配统一通过 [ios-hyper-build.sh](ios-hyper-build.sh) 的 `BOARD=fairlady` 入口进行。
+一加 15T 与小米 17 Pro、17 Pro Max 共用 SM8850 驱动和构建流程。开发前可先看[硬件适配说明](arch/arm64/boot/dts/fairlady/README.md)和[贡献指南](CONTRIBUTING.md)。反馈实机问题时，请附完整固件版本、提交号和复现步骤。
 
-感谢 [ios-hyper](https://github.com/melvincarroz/ios-hyper)、HakiOS、UniXNU 社区、Project Silicium 和一加内核开发者。代码来源及各部分许可证见 [NOTICE.md](NOTICE.md)。本仓库仅分发源码。
+感谢 [ios-hyper](https://github.com/melvincarroz/ios-hyper)、HakiOS、UniXNU、Project Silicium 和一加内核社区。各部分的代码来源及许可证见 [NOTICE.md](NOTICE.md)。

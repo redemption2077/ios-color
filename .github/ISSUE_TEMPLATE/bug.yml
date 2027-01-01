@@ -50,7 +50,7 @@ body:
     id: versions
     attributes:
       label: Versions
-      description: Your ColorOS or HyperOS version (Settings > About phone) and the ios-hyper commit you built (`git log --oneline -1`).
+      description: Your ColorOS or HyperOS version (Settings > About phone) and the ios-color commit you built (`git log --oneline -1`).
       placeholder: "PLZ110 C.25, 1a2b3c4"
   - type: textarea
     id: log

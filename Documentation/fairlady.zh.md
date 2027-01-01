@@ -17,8 +17,8 @@
 先装好 Android platform-tools 和 [rustup](https://rustup.rs/)。主机工具包括 [ipsw](https://formulae.brew.sh/formula/ipsw)、[ldid](https://formulae.brew.sh/formula/ldid) 和 [7-Zip](https://formulae.brew.sh/formula/sevenzip)。
 
 ```sh
-git clone https://github.com/redemption2077/ios-hyper.git
-cd ios-hyper
+git clone https://github.com/redemption2077/ios-color.git
+cd ios-color
 brew install python@3.15 python@3.14 bison gawk pkgconf zstd xz ipsw ldid sevenzip
 export PATH="$(brew --prefix bison)/bin:$PATH"
 xcrun --sdk iphoneos --show-sdk-path

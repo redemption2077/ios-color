@@ -1,4 +1,4 @@
-# Working on ios-hyper
+# Working on ios-color
 
 This is a fork of [melvincarroz/ios-hyper](https://github.com/melvincarroz/ios-hyper). OnePlus 15T (`fairlady`) is a third board alongside `popsicle` and `pandora`. Read [the device guide](Documentation/fairlady.md) and [the board notes](arch/arm64/boot/dts/fairlady/README.md) before changing this port.
 

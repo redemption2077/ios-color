@@ -1,7 +1,7 @@
 # Contributing
 
 This fork maintains the OnePlus 15T port on top of [ios-hyper](https://github.com/melvincarroz/ios-hyper).
-Report problems [here](https://github.com/redemption2077/ios-hyper/issues). Include the board, firmware and commit,
+Report problems [here](https://github.com/redemption2077/ios-color/issues). Include the board, firmware and commit,
 a short reproduction and what you actually observed. Use [private reports](SECURITY.md) for security concerns.
 
 - Start with [the 15T guide](Documentation/fairlady.md). Keep the shared SM8850 code common and the device-specific
@@ -87,6 +87,6 @@ scripts in `kernel/`, `workbench/` and `tools/` pass `shellcheck`. The fairlady 
 
 ## Reports
 
-Use the [bug form](https://github.com/redemption2077/ios-hyper/issues/new?template=bug.yml) for hardware, build or
+Use the [bug form](https://github.com/redemption2077/ios-color/issues/new?template=bug.yml) for hardware, build or
 installation failures. For a boot issue, include the last visible stage and whether the menu could return to Android.
 A short redacted excerpt is usually enough.

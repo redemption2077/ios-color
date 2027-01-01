@@ -311,6 +311,8 @@ tags yet, so the current work is one section.
 - The Weather icons show in the Home Screen's Customize sheet (from #85, by jiuyan660).
 - Pictures the processor has drawn reach memory before the GPU reads them: no more scrambled rows in buttons and labels from
   this cause; only changed pictures are written out (#77, by couai).
+- USB: files of 16 KB and more can be copied to the phone from a computer, large answers to it arrive whole, and several
+  transfers at once no longer stand still (#87).
 
 ## Unreleased: one image for a phone, a phone's own repository, Bluetooth, the kernel's own UFS driver
 

@@ -290,12 +290,14 @@ step_boot() {
 	fi
 	local torch=3 options="spk_gain=20 m2v_appdump=0 modem_dsds=1 modem_dual_5g_sa=1" py=python3
 	if [ "$BOARD" = fairlady ]; then
-		torch=0
 		py=$FL_PY
 		"$py" "$FL" check-root "$WORK"
 		options="root_apfs=ufs_darwin var_flash=ufs launchd_unsecure_cache=1"
 		# Common display and GPU defaults are in pe_bootargs.c, as for Xiaomi.
-		options="$options thermal=1 fairlady_s3910=2 touchscreen=1 usb=0 haptic=5"
+		# torch=3 (the default above) gives Darwin the PMH0101's flashlight. USB is not blocked here: the generic
+		# SM8850 usbmux driver accepts fairlady and starts at boot with usb_apple=1 (the userland shell helper
+		# dies with a PAC exception in this image before its sysctl).
+		options="$options thermal=1 fairlady_s3910=2 touchscreen=1 usb_apple=1 haptic=5"
 		if [ -s "$PHONE/fw/wlan_mac.bin" ]; then
 			options="$options nw=1 nw_pk=1"
 		fi

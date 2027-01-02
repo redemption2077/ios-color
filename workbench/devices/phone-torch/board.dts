@@ -1,0 +1,37 @@
+/dts-v1/;
+
+// A test phone on a made-up chip whose PMIC arbiter is of version 7 (soc.dtsi beside this file): a flashlight
+// LED on channels 1 and 2 (fairlady's pmh0101_flash_led1, leds-qcom-flash.c: 5 mA steps, TORCH_CLAMP) for the
+// driver's test (workbench/torch_driver_test.c).
+/ {
+	name = "phone-torch";
+	description = "Test phone, a flashlight LED on channels 1 and 2";
+	soc = "soc-torch";
+
+	features = "buttons-pmic", "torch-pm8350c";
+
+	backlight {
+		type = "soft";
+	};
+
+	torch {
+		flash = <0x4ee>;                // (its PM8350C the bus's fifth chip)
+		alarm = <0x40a>;
+		channels = <0x06>;              // the LED on channels 1 and 2, as fairlady's led-1
+		ires-ua = <5000>;
+		max-ua = <500000>;
+		clamp = <0x31>;
+	};
+
+	buttons {
+		pon = <0x113>;                  // slave 1, registers 0x1300
+		pon-name = "the PMY300's power-on block";
+		volume-up = <0x18b>;            // slave 1, registers 0x8b00: GPIO4 of a pinctrl@8800
+		volume-up-name = "GPIO4 of the PMY300";
+	};
+
+	rtc {
+		peripheral = <0x161>;           // slave 1, registers 0x6100
+		name = "the PMY300's RTC";
+	};
+};

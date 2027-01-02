@@ -38,7 +38,7 @@
 ## 下一轮
 
 1. 锁屏时钟粗笔画内有细纹，第六版调整 QuartzCore 精度和第七版调整 RenderBox 梯度均无可见改善。保留完整玻璃、字重和动画。下一步优先比较同一画面的系统截图与实拍，定位实际绘制数字的材质输入与最终合成。不要重复试已排除的两条路径。
-2. 「操作按钮」页缺少机身模型。实体键和动作可用。iPhone 11 源固件没有该页要求的 USDZ，通用 4 MiB 上限也会漏掉 ActionButtonSelector 的 Precomputed IBL。补资源时保留系统机型身份，不要把其他设备的固件或机身模型提交进 Git。
+2. 「操作按钮」页的机身模型：实体键和动作可用。iPhone 11 源固件没有该页要求的 USDZ；本机已用同版本（68.101）框架把 D47/D48/D93/D94 场景补进第六版起的 System（该 USDZ 与 Precomputed IBL 已在其中，已用 APFS 工具核对），真机页面是否显示仍待确认。保留系统机型身份，不要把外部模型提交进 Git。
 3. 第五版有一次 `com.apple.weatherkit.authservice` 收到信号 11。第四、六、七版均有 `locationd` 信号 11，后两次在关机期间。先确认是否稳定复现，和先前 AegirPoster 的信号 6 分开排查。继续核对电量下降、插拔线、蓝牙重连、通话麦克风和长时间温度。
 4. 后续优先考虑真低功耗 AOD、扬声器与麦克风、CPU 调频及休眠、USB 连接。AOD 要核对 AA616 的低功耗进入和退出，单纯降低亮度不能作为验收。基带、定位、相机和其余传感器各自核对固件与供电依赖。
 
@@ -70,7 +70,39 @@
 - **玻璃时钟**。用 24A437 RenderBox 的 `plane__vertex` 和 `filter_distance_fragment`（常量 `0:uint4:655360,0,0,32`，目标 RGBA8Unorm）重编，模式 10 的函数体和第六版 GPU 缓存一致。第七版试用 Sobel 梯度，12 个模式中只有 9、10 改变。已在真机新缓存比对到模式 10 的新函数体和一条引用管线。机主观察到相同的细纹。这个试验每片元多读八次纹理，已从日常构建撤下，保留本地复现补丁。
 - **上游对照**。[ios-hyper #43](https://github.com/melvincarroz/ios-hyper/pull/43) 修正天气地图纹理的用途，[#77](https://github.com/melvincarroz/ios-hyper/pull/77) 修正按钮、标签等表面的缓存同步，两项已合入。[iDroid #5889](https://github.com/tiann/iDroid/issues/5889) 报告发黑和描边发虚，相关的 [#5842](https://github.com/tiann/iDroid/pull/5842) 针对缺少原生 `nullDescriptor` 的驱动。当前 Turnip 提供这项能力。尚未找到与笔画内部细纹吻合的上游修复。
 - **扫描和切网**。关联中短暂漏扫工作信道时，允许最近十秒内有实测活动的接入点带原名称、原信息元素和时间戳一起返回。按 BSSID 去重，同名双频仍保留两个物理接入点。成功加入 5 GHz 后一分钟内切换到其他热点，不再触发“5 GHz 加入失败”的全局降级。扫描统计按频段计数。
-- **5 GHz 接收**。03 至 05 的四次日志都显示固件扫过 5220 MHz，但关联前的 5 GHz 管理帧计数均为 0。双频同名的家庭网络实际连在 2462 MHz。在第六版确认频段差异后，撤回早期移植对 `nw_pk_dual` 的单板例外，恢复上游 `66f3af4` 的双 MAC 默认值。保留本机的板级校准、区域和 HTT 3.149。主机测试覆盖接收第二个已协商 PHY 的 44 信道广播、保留主 PHY 和拒绝未协商的来源。下次查 `second MAC`、`frames told` 与实际选中频率，5 GHz 联网和蓝牙共存均待实测。若需要恢复第六版的单 MAC 行为可用 `BOOT_ARGS_EXTRA="nw_pk_dual=0 m2v_sdf32=1"`。
+- **5 GHz 接收**。03 至 05 的四次日志都显示固件扫过 5220 MHz，但关联前的 5 GHz 管理帧计数均为 0。双频同名的家庭网络实际连在 2462 MHz。在第六版确认频段差异后，撤回早期移植对 `nw_pk_dual` 的单板例外，恢复上游 `66f3af4` 的双 MAC 默认值。保留本机的板级校准、区域和 HTT 3.149。主机测试覆盖接收第二个已协商 PHY 的 44 信道广播、保留主 PHY 和拒绝未协商的来源。下次查 `second MAC`、`frames told` 与实际选中频率，5 GHz 联网和蓝牙共存均待实测。若需要恢复第六版的单 MAC 行为可用 `BOOT_ARGS_EXTRA="nw_pk_dual=0"`（第六版的 `m2v_sdf32` 精度开关已随代码移除，不再生效）。
 - **已知网络匹配**。已连接的双频同名网络一度被标为未加密和隐藏，已知网络中短暂出现同名条目。同期 Mac 扫到两个频段均有名称、支持 WPA2。需用真机日志对比当前连接、扫描结果和链路事件。保留系统原始提示，不人为改变网络的安全属性。
 - **掉线重连**。15T 已经连上后丢失链路时，复用 `sta.c` 的单工作线程暂存扫描和加入请求，首扫就绪后放行。保留首次启用无线的上游初始化逻辑。热点撤销关联且传输正常时走正常离网路径，避免耗尽故障恢复重试。等待过程中手动关 Wi-Fi 会取消排队的重连。主机站点测试 21 个场景通过。第七版两次从断链到回到信道 44 分别为 5.40、5.29 秒。未见第六版重连时的开关闪灭与连续 ENETDOWN。另有一次找不到候选的加入请求，约 3.2 秒后关联成功。还需要在路由器持续开机的情况下走出覆盖区，单独验证无通知失联。
 - **电源插拔**。第六版的 NFG8011B 线程每隔十秒才看一次 USBIN。候选沿用 `plug_watch_core.h`，每 250 毫秒只读 USBIN 状态，变化时立即采样，1 秒和 3 秒后复测。静止时仍按十秒周期读电量计。维持温控和读数失败保护，不更改充电策略。原工作线程在主机模拟时间下通过插拔、抖动、读数失败和热保护测试。第七版真机在 218.52 秒、220.56 秒捕获拔线和重新插入。机主确认响应正常，未测 UI 延迟。
+
+## 第八版候选 · 手电筒与 USB（本地，未上机）
+
+2027-01-02 从 main `f3ff117` 派生。只在本机构建，未写手机，未消耗新的写入授权。候选在 `build/ios-hyper/fairlady/simple/`（摘要见本机归档）：`system27.apfs` 含操作按钮模型资源，与第七版相同，未重建 System。小镜像与图形由当前 main 重新构建，不含已撤下的 `m2v_sdf32` 与 Sobel 试验路径。原第五版 `out` 与第六、七版 `next`/`pending` 均未改动；三个 IPSW 只读卷已卸载。
+
+- **手电筒**。C.25 设备树 `pmh0101@1` 有 `led-controller@ee00`（qcom,pmh0101-flash-led）与 `pmh0101-temp-alarm@a00`，和 popsicle/pandora 同一模块、同一 SPMI 从地址。fairlady 板级加入 `torch-pm8350c` 特性与 `torch { flash = <0x1ee>; alarm = <0x10a>; }`，Kconfig 打开 `CONFIG_TORCH`，`step_boot` 的 torch 从 0 改为默认 3（loader 的 `/product/camera` flash 与内核 `/dev/hakios-torch`）。主机侧 `boards.py check`、板级 87、Kconfig 16、bootargs 7 项测试通过；生成表有 `.torch = { 0x1ee, 0x10a }` 与 `CONFIG_TORCH 1`。亮度上限、温度保护和 30 秒超时沿用驱动原有逻辑，未上机。
+- **USB**。`hakios_usbmux` 原只认 `modem-sm8850` 特性（fairlady 没有），现在另按 fairlady 名称放行；fairlady 启动行去掉 `usb=0`，由已有的 userland `usb-autostart.sh` 在启动约 6 秒后写 `kern.hakios.usb_enable=2`，走 SM8850 Apple USB Mode 1。只改内核与启动参数，System 不变。实际枚举与传输未上机。
+- 已验证新镜像启动行含 `torch=3`、无 `usb=0`（镜像中的 `usb=0` 字符串只来自驱动错误提示），新内核已编入 torch 驱动；`tools/check-publishable.sh` nothing found。以上是构建与主机检查，不是手机测试结果。
+
+## 第八版真机结果（2027-01-02）
+
+正式写入 boot_a 并切 A。机主确认：控制中心有手电筒按钮、开关有 UI 反馈但硬件不亮；USB 插 Mac 没有任何设备；「操作按钮」页仍只有文字、模型区黑。回到 ColorOS B 后读 boot_a 尾部日志（本机 `desktop/torch-usb-08-{1,2}.log`），新镜像确实启动（板级特性含 `torch-pm8350c`，运行时 boot-args 有 `torch=3`、无 `usb=0`）：
+
+- **手电筒**。驱动读到四通道模块（type `0x18`、subtype `0x07`、rev `0x01`），flash 通道 514（`0x1ee00`）和温度报警通道 492（`0x10a00`）都归本系统；Darwin 的亮度请求记录为 `torch: ON`，驱动写入并读回成功。C.25 相机设备树把主摄/长焦闪光灯指向 `pmh0101_flash_led1`，其 `led-sources` 为 `<2>,<3>`（模块通道 1、2），原驱动只开通道 0（led-0）；Android 的 `leds-qcom-flash.c` 还以 5 mA 档分通道写电流，并在 probe 写 `TORCH_CLAMP`（`0xed`，本机应为 `0x31`），原实现未写，寄存器转储里 0xed 为 0。
+- **USB**。内核没有任何 `usb: SM8850 DWC3` 行；rc.jobs 中的 `usb-autostart.sh` 以 `dash[56] ends by signal 9, reason namespace 28 code 0x105` 结束（`OS_REASON_PAC_EXCEPTION`），6 秒后的 sysctl 从未执行。同类的 `/var/jb/bin/sh` 后台脚本也有此现象。
+- **操作按钮模型**。System 里 `ActionButtonSelector.framework` 的 USDZ（2,146,389 字节）和 `Precomputed IBL`（4,387,348 字节）都在（`apfs.py ls` 核对）；页面仍黑，问题在显示路径，不是缺资源。
+- 回 B 后核对：boot_a 前 88 MiB 仍是第八版，boot_b 为原厂；Data 两代超级块 252/251 校验通过。
+
+## 第九版候选 · 修正手电筒与 USB（本地，未上机）
+
+- **手电筒**。`torch.c` 按板级 `torch { }` 读取 `channels`、`ires_ua`、`max_ua`、`clamp`（缺省保持旧行为）。fairlady 用通道 1、2，5 mA 档，总电流上限 500 mA（设备树 led-max-microamp），`TORCH_CLAMP` 写 `0x31`；IRES 位、每通道 ITARGET、软件 strobe 都按 `leds-qcom-flash.c` 的方式写，关闭时清在用通道的 target 与 timer；故障短路位按在用通道检查。`tools/boards.py` 增加字段与校验，模板补说明；新增 `workbench/devices/phone-torch` 与 `fairlady_led` 场景；主机 34 个 torch 场景通过（临时 macOS shim，只在临时目录）。
+- **USB**。fairlady 在 `drivers.c` 调 `hakios_usbmux_init()`，启动行加 `usb_apple=1`，内核启动即建 `/dev/hakios-usbmux`（Apple Mode 1）；`root26-darwin.sh` 不再经 `/var/jb/bin/sh` 的 `usb-autostart.sh`，改为 rc.jobs 直接起 `/hakios/bin/hakios-usbmuxd`（其他板不变）。
+- 候选 `W/simple2/out`（摘要见本机归档）：`system27.apfs` 未变。启动行确认 `usb_apple=1`、`torch=3`；生成表 `.torch = { 0x1ee, 0x10a, channels 0x6, ires_ua 5000, max_ua 500000, clamp 0x31 }`；root.apfs 的 `/etc/rc.jobs` 含 `/hakios/bin/hakios-usbmuxd &`。主机 boards 87、kconfig 16、bootargs 7 项通过；未上机。
+
+## 第九版真机结果（2027-01-02）
+
+正式写入 boot_a 并切 A。机主反馈**手电筒正常**；USB 插 Mac 时出现授权提示。Mac 侧 `ioreg` 看到 Apple 的 iPhone（VID `0x05AC`、PID `0x12A8`，USB 2.0 480 Mbps），说明 DWC3 与 Apple USB Mode 1 工作。**Xcode 27.3 还不能使用这台手机**：`xcrun devicectl list devices` 只列出原有已配对设备/模拟器，`xcrun xctrace list devices` 也没有它；Mac 的 usbmuxd 日志给出原因：`MuxVersionInput version packet from … too small`。设备端 `hakios-usbmuxd` 的版本体只有 8 字节（major、minor），而主机读取的 `version_header` 是 12 字节（major、minor、padding）：首次握手应为 8 字节帧头 + 12 字节版本 = 20 字节，实际只有 16。已把 `MUX_VER_LEN` 改为 12 并在应答里补零 padding，首次应答仍用短头（主机此时尚未读到版本）；主机读到 v2 后发的 16 字节头 setup/TCP 帧由现有解析处理。待机主回到 ColorOS B 后取本次日志确认 `torch:`/`usb:` 行，再写第十版上机验证 Xcode。
+
+## 第十版候选 · usbmux 版本应答（本地，未上机）
+
+- `components/usb/hakios_usbmuxd.c`：`MUX_VER_LEN` 8 → 12，版本应答写 major、minor、padding 三个 uint32；撤回此前“强制 2.x 帧头”的尝试（首次握手主机按 8 字节头读）。
+- 候选 `W/simple3/out`（摘要见本机归档）：`system27.apfs` 未变。root.apfs 内 `/bin/hakios-usbmuxd` 与第九版二进制不同；启动行仍 `torch=3`、`usb_apple=1`。未上机。

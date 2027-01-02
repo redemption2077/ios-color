@@ -727,7 +727,7 @@ beside the code, so the file named in each heading has the full explanation.
 
 | Argument | What the source says |
 | --- | --- |
-| `usb` | usb=0: iOS leaves USB alone. pandora, where this has not run yet: only with usb_apple=1. |
+| `usb` | usb=0: iOS leaves USB alone. pandora, where this has not run yet: only with usb_apple=1. fairlady lists no modem feature, so the hardware feature bit alone would refuse it; the controller is the same SM8850. |
 | `usb_apple` | Opt-in via boot-arg usb_apple=1 (or qcom-usb-debug=1). |
 
 ### `bsd/dev/board/ipa.c`

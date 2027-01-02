@@ -196,6 +196,7 @@ hakios_drivers_init(void)
 		if (hakios_plz_thermal_ready()) {
 			hakios_soccp_battery_init(); /* gauge=1: SE13 only, no SoCCP or voltage estimator */
 		}
+		hakios_usbmux_init(); /* usb_apple=1: SM8850 DWC3 Apple Mode 1 at boot (the userland shell helper dies here) */
 	} else {
 		hakios_vbat_init();  /* boot-arg vbat=1: popsicle's battery level from its voltage (after the buttons' SPMI lock exists) */
 		hakios_usbmux_init(); /* SM8850 DWC3 Apple Mode 1 (0x05AC:0x12A8) /dev/hakios-usbmux */

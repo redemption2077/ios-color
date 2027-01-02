@@ -342,6 +342,10 @@ struct hakios_board {
 	struct {
 		uint16_t flash;                 /* the flash LED module */
 		uint16_t temp_alarm;            /* that PMIC's temperature alarm, which the driver watches while the light is on */
+		uint8_t channels;               /* the module's channels the torch LED uses (bit n); 0: channel 0 alone */
+		uint8_t clamp;                  /* TORCH_CLAMP (0xed), the vendor driver's 7-bit torch limit; 0: not written */
+		uint32_t ires_ua;               /* one current step of a channel in microamps; 0: 12500 (the older module) */
+		uint32_t max_ua;                /* the torch's current at Darwin's full level; 0: 125000 (125 mA) */
 	} torch;
 
 	/* the audio DSP (board: adsp { }) */

@@ -205,18 +205,75 @@ spmi_read_once(const struct peripheral *p, uint8_t reg, uint8_t *bytes, uint32_t
 #define FLASH_EN_LED_CTRL       0x4e            /* a bit per channel */
 #define FLASH_OTST2_CFG1        0x78
 #define FLASH_OTST1_CFG1        0x7a
+#define FLASH_TORCH_CLAMP       0xed            /* [6:0]: leds-qcom-flash.c's limit on a torch's current, a code */
 
 #define ALARM_SUBTYPE           0x05            /* 0x08: the first generation, 0x09 the second */
 #define ALARM_STATUS            0x08            /* the over-temperature stage: [1:0] (first generation) or [6:4] */
 
-#define ANDROID_TORCH_MA        125             /* led:torch_0 while Android's flashlight is on */
+#define ANDROID_TORCH_MA        125             /* the older module: led:torch_0 while Android's flashlight is on */
 #define IRES_UA                 12500           /* its resolution ("qcom,ires-ua") */
-#define ANDROID_ITARGET         9               /* round(125000 / 12500) - 1: the most ever written */
 #define HOTTEST_BATTERY_C       45
 
+/*
+ * The board's torch profile (torch { } of its board.dts). The defaults are the older module of the first phones:
+ * channel 0 alone in 12.5 mA steps, at most 125 mA. fairlady's camera DT names pmh0101_flash_led1 (sources <2>, <3>:
+ * channels 1 and 2) and leds-qcom-flash.c drives it in 5 mA steps with the current split, writing TORCH_CLAMP at probe.
+ */
+static uint32_t torch_max_ua = ANDROID_TORCH_MA * 1000;
+static uint32_t torch_ires_ua = IRES_UA;
+static uint8_t torch_channels = 0x01;
+static uint8_t torch_clamp;
+
 static const uint8_t writable_regs[] = {
-	FLASH_SAFETY_TIMER0, FLASH_ITARGET0, FLASH_MODULE_EN, FLASH_IRESOLUTION, FLASH_STROBE_CTRL0, FLASH_EN_LED_CTRL,
+	FLASH_SAFETY_TIMER0, FLASH_SAFETY_TIMER0 + 1, FLASH_SAFETY_TIMER0 + 2, FLASH_SAFETY_TIMER0 + 3,
+	FLASH_ITARGET0, FLASH_ITARGET0 + 1, FLASH_ITARGET0 + 2, FLASH_ITARGET0 + 3,
+	FLASH_MODULE_EN, FLASH_IRESOLUTION,
+	FLASH_STROBE_CTRL0, FLASH_STROBE_CTRL0 + 1, FLASH_STROBE_CTRL0 + 2, FLASH_STROBE_CTRL0 + 3,
+	FLASH_EN_LED_CTRL, FLASH_TORCH_CLAMP,
 };
+
+static unsigned
+torch_channel_count(void)
+{
+	unsigned n = 0;
+
+	for (unsigned ch = 0; ch < 4; ch++) {
+		n += (torch_channels >> ch) & 1;
+	}
+	return n ? n : 1;
+}
+
+/* The code of one channel's ITARGET for the total current `ua' microamps; the most the profile allows. */
+static uint32_t
+torch_itarget(uint32_t ua)
+{
+	unsigned count = torch_channel_count();
+	uint32_t code, most;
+
+	if (count == 1) {
+		code = (ua + torch_ires_ua / 2) / torch_ires_ua - 1;
+		most = torch_max_ua / torch_ires_ua - 1;
+	} else {
+		/* leds-qcom-flash.c: the current split across the LED's channels, then each channel's code */
+		uint32_t per = ua / count + 1;
+
+		code = per > torch_ires_ua ? per / torch_ires_ua - 1 : 0;
+		most = (torch_max_ua / count) / torch_ires_ua - 1;
+	}
+	return code > most ? most : code;
+}
+
+/* The first channel of the LED, for the log's target register. */
+static unsigned
+torch_first_channel(void)
+{
+	for (unsigned ch = 0; ch < 4; ch++) {
+		if (torch_channels & (1u << ch)) {
+			return ch;
+		}
+	}
+	return 0;
+}
 
 static void
 give_up(const char *why)
@@ -406,8 +463,15 @@ trouble(void)
 			    "as Android's driver (any channel flag)");
 		}
 		if (linux_faults) {
+			uint8_t shorts = 0;
+
+			for (unsigned ch = 0; ch < 4; ch++) {
+				if (torch_channels & (1u << ch)) {
+					shorts |= (uint8_t)(1u << (ch * 2));        /* STATUS1 bit 2n: channel n shorted */
+				}
+			}
 			rt = 0;
-			status1 &= 0x01;        /* channel 0's short */
+			status1 &= shorts;
 		}
 	}
 	if ((rt & RT_STS_FAULT) || status1 != 0 || (status2 & (STATUS2_OTST1 | STATUS2_OTST2 | STATUS2_VPH_LOW)) || stage != 0) {
@@ -433,11 +497,27 @@ trouble(void)
 
 static bool configured, lit;
 
-/* Android's probe, once: channel 0 strobed by software, its safety timer off. */
+/* Android's probe, once: each channel strobed by software, its safety timer off; the clamp the vendor driver sets. */
 static bool
 configure(void)
 {
-	if (!configured && put_bits(FLASH_STROBE_CTRL0, 0x74, 0x00) && put_bits(FLASH_SAFETY_TIMER0, 0x80, 0x00)) {
+	bool ok = true;
+
+	if (!configured) {
+		if (torch_clamp != 0) {
+			ok = put_bits(FLASH_TORCH_CLAMP, 0x7f, torch_clamp);
+		}
+		for (unsigned ch = 0; ok && ch < 4; ch++) {
+			if (!(torch_channels & (1u << ch))) {
+				continue;
+			}
+			/* (the 4-channel module of leds-qcom-flash.c: software strobe, level trigger, active high) */
+			ok = put_bits(FLASH_STROBE_CTRL0 + ch, torch_ires_ua == 5000 ? 0x77 : 0x74,
+			              torch_ires_ua == 5000 ? 0x01 : 0x00) &&
+			     put_bits(FLASH_SAFETY_TIMER0 + ch, 0x80, 0x00);
+		}
+	}
+	if (ok) {
 		configured = true;
 	}
 	return configured;
@@ -447,23 +527,25 @@ configure(void)
 static bool
 light(uint32_t permille)
 {
-	uint32_t ua = ANDROID_TORCH_MA * 1000 * permille / 1000, code;
+	uint32_t ua = torch_max_ua * permille / 1000, code;
 	const char *why;
 
-	if (ua < IRES_UA) {
-		ua = IRES_UA;           /* (the driver's least: one step) */
+	if (ua < torch_ires_ua) {
+		ua = torch_ires_ua;     /* (the driver's least: one step) */
 	}
-	code = (ua + IRES_UA / 2) / IRES_UA - 1;
-	if (code > ANDROID_ITARGET) {
-		code = ANDROID_ITARGET;
-	}
+	code = torch_itarget(ua);
 	if (!lit && (why = trouble()) != NULL) {
 		note("not lit: %s", why);
 		give_up("trouble before the light");
 		return false;
 	}
-	if (!configure() || !put_bits(FLASH_IRESOLUTION, 0x01, 0x00) || !put_bits(FLASH_ITARGET0, 0x7f, (uint8_t)code)) {
+	if (!configure() || !put_bits(FLASH_IRESOLUTION, torch_channels, torch_ires_ua == 5000 ? torch_channels : 0x00)) {
 		return false;
+	}
+	for (unsigned ch = 0; ch < 4; ch++) {
+		if ((torch_channels & (1u << ch)) && !put_bits(FLASH_ITARGET0 + ch, 0x7f, (uint8_t)code)) {
+			return false;
+		}
 	}
 	if (!lit) {
 		/*
@@ -471,7 +553,7 @@ light(uint32_t permille)
 		 * it lit all the same, and whatever ends this (the service, the run's end) switches it off only if lit is set.
 		 */
 		lit = true;
-		if (!put(FLASH_MODULE_EN, 0x80) || !put_bits(FLASH_EN_LED_CTRL, 0x01, 0x01)) {
+		if (!put(FLASH_MODULE_EN, 0x80) || !put_bits(FLASH_EN_LED_CTRL, torch_channels, torch_channels)) {
 			return false;
 		}
 	}
@@ -505,7 +587,7 @@ dark(void)
 		written = put_off(FLASH_EN_LED_CTRL) & written;
 		module = channels = 0xff;
 		off = get(&flash, FLASH_MODULE_EN, &module) && get(&flash, FLASH_EN_LED_CTRL, &channels) && (module & 0x80) == 0 &&
-		    (channels & 0x01) == 0;
+		    (channels & torch_channels) == 0;
 	}
 	if (!off) {
 		note("THE LIGHT IS NOT SEEN TO GO OUT after %d tries: enable 0x%02x, channels 0x%02x", DARK_TRIES, module, channels);
@@ -515,7 +597,12 @@ dark(void)
 		written = false;
 	}
 	broken = false;
-	ok = put_bits(FLASH_ITARGET0, 0x7f, 0x00) && put_bits(FLASH_SAFETY_TIMER0, 0x80, 0x00) && off && written;
+	ok = off && written;
+	for (unsigned ch = 0; ch < 4; ch++) {
+		if (torch_channels & (1u << ch)) {
+			ok = put_bits(FLASH_ITARGET0 + ch, 0x7f, 0x00) && put_bits(FLASH_SAFETY_TIMER0 + ch, 0x80, 0x00) && ok;
+		}
+	}
 	broken = was_broken || !ok;
 	lit = lit && !off;
 	return ok;
@@ -597,7 +684,7 @@ serve(void)
 		return;
 	}
 	say("torch: THE LIGHT IS DARWIN'S (/dev/hakios-torch) from here on, until the run ends: at most Android's %u mA, at most %u s "
-	    "at a time\n", ANDROID_TORCH_MA, max_secs);
+	    "at a time\n", torch_max_ua / 1000, max_secs);
 	while (!broken) {
 		uint32_t want = wanted;
 		uint64_t now = now_ms();
@@ -711,8 +798,9 @@ torch_thread(__unused void *parameter, __unused wait_result_t result)
 
 		PE_parse_boot_argn("torch_secs", &secs, sizeof(secs));
 		secs = secs < 1 ? 1 : secs > max_secs ? max_secs : secs;
-		say("torch: the light ON at Android's %u mA (ITARGET %u, 12.5 mA steps) for %u s\n", ANDROID_TORCH_MA, ANDROID_ITARGET,
-		    secs);
+		say("torch: the light ON at Android's %u mA (ITARGET %u per channel, %u mA steps, %u channel%s) for %u s\n",
+		    torch_max_ua / 1000, torch_itarget(torch_max_ua), torch_ires_ua / 1000, torch_channel_count(),
+		    torch_channel_count() == 1 ? "" : "s", secs);
 		if (light(1000)) {
 			uint8_t rt = 0, s1 = 0, s2 = 0;
 
@@ -721,7 +809,7 @@ torch_thread(__unused void *parameter, __unused wait_result_t result)
 			(void)get(&flash, FLASH_STATUS1, &s1);
 			(void)get(&flash, FLASH_STATUS2, &s2);
 			note("lit at Android's %u mA; 50 ms on: interrupt status %#x (%s), channels %#x, temperature and supply %#x",
-			    ANDROID_TORCH_MA, rt, (rt & 0x10) ? "ramped up" : "NOT ramped up", s1, s2);
+			    torch_max_ua / 1000, rt, (rt & 0x10) ? "ramped up" : "NOT ramped up", s1, s2);
 			show_registers();
 			for (until = now_ms() + secs * 1000ull; now_ms() < until && (why = trouble()) == NULL;) {
 				wait_ms(100);
@@ -769,6 +857,10 @@ hakios_torch_init(void)
 		level = 0;
 		return;
 	}
+	torch_channels = hakios_board()->torch.channels ? hakios_board()->torch.channels : 0x01;
+	torch_ires_ua = hakios_board()->torch.ires_ua ? hakios_board()->torch.ires_ua : IRES_UA;
+	torch_max_ua = hakios_board()->torch.max_ua ? hakios_board()->torch.max_ua : ANDROID_TORCH_MA * 1000;
+	torch_clamp = hakios_board()->torch.clamp;
 	flash.id = hakios_board()->torch.flash;
 	alarm.id = hakios_board()->torch.temp_alarm;
 	level = level > 3 ? 3 : level;
@@ -800,7 +892,7 @@ hakios_torch_quiesce(void)
 	}
 	(void)spmi_read(&flash, FLASH_MODULE_EN, &module, 1);
 	(void)spmi_read(&flash, FLASH_EN_LED_CTRL, &channels, 1);
-	(void)spmi_read(&flash, FLASH_ITARGET0, &target, 1);
+	(void)spmi_read(&flash, FLASH_ITARGET0 + torch_first_channel(), &target, 1);
 	say("torch: at the run's end the module reads: enable 0x%02x, channels 0x%02x, target 0x%02x%s\n", module, channels, target,
-	    module == 0 && (channels & 0x01) == 0 && target == 0 ? " (dark)" : " (NOT DARK)");
+	    module == 0 && (channels & torch_channels) == 0 && target == 0 ? " (dark)" : " (NOT DARK)");
 }

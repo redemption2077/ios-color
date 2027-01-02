@@ -31,7 +31,7 @@ PLZ110 (China) · 16 GB / 512 GB · ColorOS 17.0.2.301 CN01 · [Device photo](Do
 | Bluetooth | AirPods Pro paired and played audio over the Brahma controller. |
 | Battery | The NFG8011B reports charge level, current, voltage and temperature. The charging indicator responds to USB plug and unplug events. |
 
-**Known issues** · Large clock digits can show fine streaks. The iPhone 11 restore image lacks the phone model for the Action Button settings page. The button works. Battery readings still need testing across a full discharge.
+**Known issues** · Large clock digits can show fine streaks. The Action Button settings page has no body model. The button works. Battery readings still need testing across a full discharge.
 
 **Still missing** · Always-on display, built-in audio, cellular, cameras and other sensors.
 

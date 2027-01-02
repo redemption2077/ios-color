@@ -23,14 +23,18 @@ extern char log_text[];
 #define REG_STATUS2     0x07
 #define REG_RT_STS      0x10
 #define REG_TIMER0      0x3e
+#define REG_TIMER(ch)   (0x3e + (ch))
 #define REG_ITARGET0    0x42
+#define REG_ITARGET(ch) (0x42 + (ch))
 #define REG_MODULE_EN   0x46
 #define REG_IRES        0x49
 #define REG_STROBE0     0x4a
+#define REG_STROBE(ch)  (0x4a + (ch))
 #define REG_EN_LED      0x4e
+#define REG_CLAMP       0xed
 
 static struct spmi_peripheral flash_model, alarm_model;
-static unsigned forbidden_writes;       /* to a register that is not one of the six */
+static unsigned forbidden_writes;       /* to a register this board's torch driver may not write */
 static unsigned highest_target;         /* the highest current code ever written */
 static unsigned times_lit;              /* the channel switched on with the module enabled */
 static bool stuck;                      /* the module does not take what is written (a write that does not read back) */
@@ -38,10 +42,39 @@ static bool led_reads_otherwise;        /* the channels' register takes a write 
 static bool lit_too_bright;             /* lit with a resolution or a target that is not Android's */
 static bool led_read_back_fails;        /* the channel switched on, and the reads after it (its read-back's three tries) dropped, once */
 
+/* the board's torch profile, taken from the generated table in phone() */
+static unsigned model_channels = 0x01, model_ires_ua = 12500, model_max_ua = 125000, model_clamp;
+
+static unsigned
+model_channel_count(void)
+{
+	unsigned n = 0;
+
+	for (unsigned ch = 0; ch < 4; ch++)
+		n += (model_channels >> ch) & 1;
+	return n ? n : 1;
+}
+
+static unsigned
+model_max_code(void)
+{
+	return (model_max_ua / model_channel_count()) / model_ires_ua - 1;
+}
+
+static bool
+model_may_write(uint8_t reg)
+{
+	for (unsigned ch = 0; ch < 4; ch++)
+		if ((model_channels & (1u << ch)) &&
+		    (reg == REG_TIMER(ch) || reg == REG_ITARGET(ch) || reg == REG_STROBE(ch)))
+			return true;
+	return reg == REG_MODULE_EN || reg == REG_IRES || reg == REG_EN_LED || (model_clamp && reg == REG_CLAMP);
+}
+
 static bool
 is_lit(void)
 {
-	return (flash_model.reg[REG_MODULE_EN] & 0x80) && (flash_model.reg[REG_EN_LED] & 0x01);
+	return (flash_model.reg[REG_MODULE_EN] & 0x80) && (flash_model.reg[REG_EN_LED] & model_channels);
 }
 
 static void
@@ -49,13 +82,15 @@ flash_written(struct spmi_peripheral *p, uint8_t reg, uint8_t value)
 {
 	bool was = is_lit();
 
-	if (reg != REG_TIMER0 && reg != REG_ITARGET0 && reg != REG_MODULE_EN && reg != REG_IRES && reg != REG_STROBE0 &&
-	    reg != REG_EN_LED) {
+	if (!model_may_write(reg)) {
 		forbidden_writes++;
-		fprintf(stderr, "MODEL: a write to register 0x%02x of the flash module, which is not one of the six\n", reg);
+		fprintf(stderr, "MODEL: a write to register 0x%02x of the flash module, which this board's torch driver may not write\n", reg);
 	}
-	if (reg == REG_ITARGET0 && (value & 0x7fu) > highest_target) {
-		highest_target = value & 0x7f;
+	if (reg >= REG_ITARGET(0) && reg <= REG_ITARGET(3)) {
+		unsigned ch = reg - REG_ITARGET(0);
+
+		if ((model_channels & (1u << ch)) && (value & 0x7fu) > highest_target)
+			highest_target = value & 0x7f;
 	}
 	if (!stuck) {
 		p->reg[reg] = value;
@@ -68,11 +103,15 @@ flash_written(struct spmi_peripheral *p, uint8_t reg, uint8_t value)
 		spmi.drop_reads = 3;            /* (the model's lock is held: this is called from spmi_model_wr()) */
 	}
 	if (is_lit()) {
+		unsigned tmax = 0, want_ires = model_ires_ua == 5000 ? model_channels : 0;
+
 		if (!was) {
 			times_lit++;
 		}
-		/* (channel 0 in 12.5 mA steps, at most Android's code 9: 125 mA) */
-		lit_too_bright |= (p->reg[REG_IRES] & 0x01) || (p->reg[REG_ITARGET0] & 0x7f) > 9;
+		for (unsigned ch = 0; ch < 4; ch++)
+			if (model_channels & (1u << ch))
+				tmax = MAX(tmax, p->reg[REG_ITARGET(ch)] & 0x7fu);
+		lit_too_bright |= ((p->reg[REG_IRES] & model_channels) != want_ires) || tmax > model_max_code();
 		p->reg[REG_RT_STS] |= 0x10;     /* ramped up */
 	} else {
 		p->reg[REG_RT_STS] &= (uint8_t)~0x10;
@@ -139,6 +178,10 @@ phone(const char *name)
 	if (b == NULL) {
 		return;
 	}
+	model_channels = b->torch.channels ? b->torch.channels : 0x01;
+	model_ires_ua = b->torch.ires_ua ? b->torch.ires_ua : 12500;
+	model_max_ua = b->torch.max_ua ? b->torch.max_ua : 125000;
+	model_clamp = b->torch.clamp;
 	spmi.core = b->spmi.core;
 	spmi.cnfg = b->spmi.cnfg;
 	spmi.channels = b->spmi.channels;
@@ -162,8 +205,8 @@ phone(const char *name)
 static void
 never(void)
 {
-	CHECK(forbidden_writes == 0, "%u writes to registers that are not the module's six", forbidden_writes);
-	CHECK(highest_target <= 9, "a current code of %u, above Android's 9 (125 mA)", highest_target);
+	CHECK(forbidden_writes == 0, "%u writes to registers this board's torch driver may not write", forbidden_writes);
+	CHECK(highest_target <= model_max_code(), "a current code of %u, above Android's %u", highest_target, model_max_code());
 	CHECK(!lit_too_bright, "lit with a resolution or a target that is not Android's");
 	CHECK(alarm_model.writes == 0, "%u writes to the temperature alarm", alarm_model.writes);
 	CHECK(spmi.elsewhere == 0, "%u accesses where nothing of the arbiter is", spmi.elsewhere);
@@ -172,11 +215,16 @@ never(void)
 static void
 dark_at_the_end(void)
 {
+	unsigned tmax = 0;
+
 	hakios_torch_quiesce();
+	for (unsigned ch = 0; ch < 4; ch++)
+		if (model_channels & (1u << ch))
+			tmax = MAX(tmax, spmi_get(&flash_model, REG_ITARGET(ch)) & 0x7fu);
 	CHECK(!lit_now(), "the light is on at the run's end");
-	CHECK(spmi_get(&flash_model, REG_MODULE_EN) == 0 && (spmi_get(&flash_model, REG_EN_LED) & 0x01) == 0 &&
-	    (spmi_get(&flash_model, REG_ITARGET0) & 0x7f) == 0, "the module is not as it was found: enable %#x, channels %#x, target %#x",
-	    spmi_get(&flash_model, REG_MODULE_EN), spmi_get(&flash_model, REG_EN_LED), spmi_get(&flash_model, REG_ITARGET0));
+	CHECK(spmi_get(&flash_model, REG_MODULE_EN) == 0 && (spmi_get(&flash_model, REG_EN_LED) & model_channels) == 0 && tmax == 0,
+	    "the module is not as it was found: enable %#x, channels %#x, target %#x",
+	    spmi_get(&flash_model, REG_MODULE_EN), spmi_get(&flash_model, REG_EN_LED), tmax);
 }
 
 static void
@@ -348,6 +396,50 @@ for_darwin(void)
 	WAIT_FOR(!lit_now() && shown_level() == 0, 3000);       /* (the light goes out, then the level that is shown follows) */
 	CHECK(!lit_now() && shown_level() == 0, "0 is off");
 	CHECK(times_lit == 1, "one light through the three levels (%u)", times_lit);
+	never();
+	dark_at_the_end();
+}
+
+/*
+ * fairlady's flashlight: pmh0101_flash_led1 is the flash module's channels 1 and 2, and leds-qcom-flash.c drives
+ * it in 5 mA steps, splitting the current over them and writing TORCH_CLAMP at probe (0xed: 49 here).
+ */
+static void
+fairlady_led(void)
+{
+	phone("phone-torch");
+	spmi_version_7(hakios_board()->spmi.observer, 1, 24, 40);
+	boot_args = "torch=3";
+	hakios_torch_init();
+	WAIT_FOR(logged("THE LIGHT IS DARWIN'S"), 20000);
+	CHECK(logged("THE LIGHT IS DARWIN'S"), "the device is made: %s", log_text);
+	CHECK(!lit_now() && spmi.writes == 0, "no light, and nothing written, until Darwin asks");
+	ask_for(1000);
+	WAIT_FOR(lit_now(), 3000);
+	CHECK(lit_now(), "lit at full: %s", log_text);
+	CHECK(spmi_get(&flash_model, REG_CLAMP) == 0x31, "TORCH_CLAMP is the vendor driver's: %#x",
+	    spmi_get(&flash_model, REG_CLAMP));
+	CHECK((spmi_get(&flash_model, REG_EN_LED) & 0x0f) == 0x06, "channels 1 and 2 on, channel 0 not: %#x",
+	    spmi_get(&flash_model, REG_EN_LED));
+	CHECK((spmi_get(&flash_model, REG_IRES) & 0x06) == 0x06 &&
+	    (spmi_get(&flash_model, REG_IRES) & 0x09) == 0x09, "their 5 mA steps, the other channels as they were: %#x",
+	    spmi_get(&flash_model, REG_IRES));
+	CHECK((spmi_get(&flash_model, REG_ITARGET(1)) & 0x7f) == 49 && (spmi_get(&flash_model, REG_ITARGET(2)) & 0x7f) == 49,
+	    "500 mA split over the two: %u, %u", spmi_get(&flash_model, REG_ITARGET(1)), spmi_get(&flash_model, REG_ITARGET(2)));
+	CHECK((spmi_get(&flash_model, REG_STROBE(1)) & 0x77) == 0x01 && (spmi_get(&flash_model, REG_STROBE(2)) & 0x77) == 0x01,
+	    "software strobe, active high: %#x, %#x", spmi_get(&flash_model, REG_STROBE(1)),
+	    spmi_get(&flash_model, REG_STROBE(2)));
+	ask_for(500);
+	WAIT_FOR((spmi_get(&flash_model, REG_ITARGET(1)) & 0x7f) == 24, 3000);
+	CHECK((spmi_get(&flash_model, REG_ITARGET(1)) & 0x7f) == 24 && (spmi_get(&flash_model, REG_ITARGET(2)) & 0x7f) == 24,
+	    "half is 250 mA split over the two: %u, %u", spmi_get(&flash_model, REG_ITARGET(1)),
+	    spmi_get(&flash_model, REG_ITARGET(2)));
+	ask_for(0);
+	WAIT_FOR(!lit_now(), 3000);
+	CHECK(!lit_now() && (spmi_get(&flash_model, REG_EN_LED) & 0x06) == 0, "off: channels %#x",
+	    spmi_get(&flash_model, REG_EN_LED));
+	CHECK((spmi_get(&flash_model, REG_ITARGET(1)) & 0x7f) == 0 && (spmi_get(&flash_model, REG_ITARGET(2)) & 0x7f) == 0,
+	    "targets back to 0: %u, %u", spmi_get(&flash_model, REG_ITARGET(1)), spmi_get(&flash_model, REG_ITARGET(2)));
 	never();
 	dark_at_the_end();
 }
@@ -816,6 +908,7 @@ main(int argc, char **argv)
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "off_by_default", off_by_default }, { "look_only", look_only }, { "light_once", light_once }, { "another_chip", another_chip },
 		{ "for_darwin", for_darwin },
+		{ "fairlady_led", fairlady_led },
 		{ "fault_while_lit", fault_while_lit }, { "module_fault", module_fault }, { "channel_fault", channel_fault },
 		{ "hotter_still", hotter_still }, { "supply_droops", supply_droops }, { "flags_not_readable", flags_not_readable },
 		{ "channel_changes_hands", channel_changes_hands }, { "pmic_hot", pmic_hot }, { "first_generation_alarm", first_generation_alarm },
@@ -844,6 +937,9 @@ main(int argc, char **argv)
 			}
 			scenarios[i].run();
 			fprintf(stderr, "%-20s %s\n", argv[1], failures ? "FAILED" : "ok");
+			if (failures) {
+				fprintf(stderr, "---- the driver's log ----\n%s\n", log_text);
+			}
 			return failures ? 1 : 0;
 		}
 	}

@@ -982,7 +982,13 @@ sysctl -w kern.hakios.usb_enable=2 || exit 0
 exec /hakios/bin/hakios-usbmuxd
 USBEOF
 chmod 755 "$T/bin/usb-autostart.sh"
-{ echo "/var/jb/bin/sh /hakios/bin/usb-autostart.sh &"; cat $T/etc/rc.jobs; } > $T/etc/rc.jobs.new && mv $T/etc/rc.jobs.new $T/etc/rc.jobs
+if [ "$BOARD" = fairlady ]; then
+	# (this image's /var/jb/bin/sh ends by a PAC exception before the 6 s sleep is over: the kernel starts the
+	# controller at boot (usb_apple=1, drivers/board/drivers.c) and the daemon is started without a shell)
+	{ echo "/hakios/bin/hakios-usbmuxd &"; cat $T/etc/rc.jobs; } > $T/etc/rc.jobs.new && mv $T/etc/rc.jobs.new $T/etc/rc.jobs
+else
+	{ echo "/var/jb/bin/sh /hakios/bin/usb-autostart.sh &"; cat $T/etc/rc.jobs; } > $T/etc/rc.jobs.new && mv $T/etc/rc.jobs.new $T/etc/rc.jobs
+fi
 # (AirDrop, 2026-12-18) wifip2pd, the daemon of AirDrop's Wi-Fi link (drivers/board/awdl0.c): Apple's own job, kept apart from
 # the system image's because without the radio it would end and be started again every 10 s. "jbsetup job" hands it to
 # launchd only with the boot-arg awdl=1

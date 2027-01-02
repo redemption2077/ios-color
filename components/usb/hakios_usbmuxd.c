@@ -33,7 +33,7 @@
 #define MUX_PROTO_TCP       6u
 #define MUX_MAGIC           0xfeedfaceu
 #define MUX_HDR_LEN         16u
-#define MUX_VER_LEN         8u
+#define MUX_VER_LEN         12u         /* major, minor, padding (three uint32); the host reads all twelve */
 #define TCP_HDR_LEN         20u
 #define MAX_CONNS           32
 #define MAX_USB_FRAME       16384u
@@ -355,11 +355,13 @@ handle_mux_frame(int usb_fd, const uint8_t *frame, size_t len)
 	if (proto == MUX_PROTO_VERSION && blen >= MUX_VER_LEN) {
 		uint32_t major = rd32be(body + 0);
 		uint32_t minor = rd32be(body + 4);
-		uint8_t reply[MUX_VER_LEN];
+		uint8_t reply[MUX_VER_LEN] = { 0 };
 
 		wr32be(reply + 0, major >= 2 ? 2u : 1u);
 		wr32be(reply + 4, 0u);
+		wr32be(reply + 8, 0u);
 		usb_tx_seq = 0;
+		/* (the first exchange is the short header: the host has not read a version from us yet) */
 		send_mux_frame(usb_fd, MUX_PROTO_VERSION, reply, sizeof(reply));
 		say("host version handshake v%u.%u -> ack v%u.0", major, minor, major >= 2 ? 2u : 1u);
 	} else if (proto == MUX_PROTO_TCP) {

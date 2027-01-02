@@ -220,6 +220,10 @@
 	// torch {
 		// flash = <0x2ee>;             // qcom,flash_led@ee00 (qcom,pm8350c-flash-led) under qcom,pm8350c@2
 		// alarm = <0x20a>;             // qcom,temp-alarm@a00 of the same PMIC
+		// channels = <0x01>;           // the module's channels the torch LED uses (bit n); omit: channel 0 alone
+		// ires-ua = <12500>;           // one current step of a channel, 5000 or 12500 uA; omit: 12500
+		// max-ua = <125000>;           // the torch's current at Darwin's full level, uA; omit: 125000 (125 mA)
+		// clamp = <0x00>;              // TORCH_CLAMP (0xed), the vendor driver's 7-bit code; omit: not written
 	// };
 
 	// The audio DSP, for the feature "adsp".

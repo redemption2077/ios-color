@@ -353,13 +353,14 @@ SYSCTL_PROC(_kern_hakios, OID_AUTO, usb_serial, CTLTYPE_STRING | CTLFLAG_RW | CT
 
 /*
  * Why the USB controller is not this driver's, or NULL. The addresses are the SM8850's: no other SoC. usb=0: iOS leaves USB alone. pandora, where this has not run yet: only with usb_apple=1.
+ * fairlady lists no modem feature, so the hardware feature bit alone would refuse it; the controller is the same SM8850.
  */
 static const char *
 usbmux_refused(void)
 {
 	uint32_t usb = 0, apple = 0;
 
-	if (!hakios_board_has(HAKIOS_HAS_MODEM_SM8850)) {
+	if (!hakios_board_has(HAKIOS_HAS_MODEM_SM8850) && !hakios_board_named("fairlady")) {
 		return "not an SM8850 board";
 	}
 	if (PE_parse_boot_argn("usb", &usb, sizeof(usb))) {

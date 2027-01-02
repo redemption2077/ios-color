@@ -8,7 +8,7 @@
 	soc = "sm8850";
 	// Gen8 additionally requires the live KGSL v2 handoff and an opt-in
 	// kernel configuration.
-	features = "buttons-pmic", "gpu-gen8", "display-scan", "wifi-peach", "haptic-pmih010x", "bluetooth-wcn-uart";
+	features = "buttons-pmic", "gpu-gen8", "display-scan", "torch-pm8350c", "wifi-peach", "haptic-pmih010x", "bluetooth-wcn-uart";
 
 	// PLZ110 C.25 /soc/wcn786x. ColorOS ttyHS0 is SE18, QUP3 engine 5.
 	// The controller reports product 0x21 (Brahma). Both patches come
@@ -65,6 +65,21 @@
 	};
 	thermal {
 		observe-only;
+	};
+
+	// PLZ110 C.25 examined DT: /soc/arbiter@c400000/spmi@c426000/pmh0101@1 has
+	// led-controller@ee00 (qcom,pmh0101-flash-led) and pmh0101-temp-alarm@a00.
+	// The driver's register sequence was worked out on that module for popsicle/pandora.
+	torch {
+		flash = <0x1ee>;                // SPMI slave 1, registers 0xee00
+		alarm = <0x10a>;                // the same PMIC's temperature alarm, 0xa00
+		// The camera's flash is pmh0101_flash_led1 (sources <2>, <3> = channels 1 and 2) in the C.25 camera DT;
+		// fairlady's Android driver is leds-qcom-flash.c: 5 mA steps, the current split over the two channels,
+		// TORCH_CLAMP written at probe. The Xiaomi boards' driver was the older one on channel 0.
+		channels = <0x06>;
+		ires-ua = <5000>;
+		max-ua = <500000>;              // led-max-microamp of led-1
+		clamp = <0x31>;                 // (500000 / 2) / 5000 - 1
 	};
 
 	// Run113 panic log, v50 video log and public 25821 splash_region.

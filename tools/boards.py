@@ -131,7 +131,8 @@ BOARD_SCHEMA = {
                   'min': (int, False), 'max': (int, False), 'restore': (int, False), 'bytes': (int, False),
                   'byte_order': (('msb-first', 'lsb-first'), False)},
     'thermal': {'floor_mhz': ([int], False), 'observe_only': (bool, False)},
-    'torch': {'flash': (int, True), 'alarm': (int, True)},
+    'torch': {'flash': (int, True), 'alarm': (int, True), 'channels': (int, False), 'ires_ua': (int, False),
+              'max_ua': (int, False), 'clamp': (int, False)},
     'haptic': {'sda': (int, True), 'scl': (int, True), 'reset': (int, True), 'interrupt': (int, True),
                'f0_calibration': (int, True)},
     'imu': {'sda': (int, True), 'scl': (int, True), 'interrupt': (int, True), 'address': (int, True),
@@ -802,6 +803,18 @@ def load(problems=None):
                 if not 0 < torch[key] <= 0xfff or torch[key] & 0xff == 0:
                     problems.add(f'{rel} [torch]', f'{key} = {torch[key]:#x}: SPMI slave << 8 | the high byte of the '
                                  "peripheral's registers (0x2ee: slave 2, registers 0xee00)")
+            channels = torch.get('channels')
+            if channels is not None and not 0 < channels <= 0xf:
+                problems.add(f'{rel} [torch]', f'channels = {channels:#x}: a bit mask of the flash module\'s four channels, 1 to 0xf')
+            ires = torch.get('ires_ua')
+            if ires is not None and ires not in (5000, 12500):
+                problems.add(f'{rel} [torch]', f'ires_ua = {ires}: the module\'s current step, 5000 or 12500 microamps')
+            most = torch.get('max_ua')
+            if most is not None and not 0 < most <= 2000000:
+                problems.add(f'{rel} [torch]', f'max_ua = {most}: the torch\'s current at Darwin\'s full level, microamps')
+            clamp = torch.get('clamp')
+            if clamp is not None and not 0 < clamp <= 0x7f:
+                problems.add(f'{rel} [torch]', f'clamp = {clamp:#x}: TORCH_CLAMP (0xed), a 7-bit current code')
         keys = data.get('buttons')
         if keys is not None:
             if sum(k in keys for k in ('volume_up', 'volume_up_tlmm', 'volume_down')) != 1:
@@ -1204,7 +1217,11 @@ def table_text(socs, boards):
                        f'.sound_function = {amps["sound_function"]}, .tdm = {amps.get("tdm", 0)} }},')
         torch = board.get('torch')
         if torch:
-            out.append(f'\t\t.torch = {{ .flash = {torch["flash"]:#05x}, .temp_alarm = {torch["alarm"]:#05x} }},')
+            extra = ''
+            if any(key in torch for key in ('channels', 'ires_ua', 'max_ua', 'clamp')):
+                extra = (f', .channels = {torch.get("channels", 1):#x}, .ires_ua = {torch.get("ires_ua", 12500)}, '
+                         f'.max_ua = {torch.get("max_ua", 125000)}, .clamp = {torch.get("clamp", 0):#x}')
+            out.append(f'\t\t.torch = {{ .flash = {torch["flash"]:#05x}, .temp_alarm = {torch["alarm"]:#05x}{extra} }},')
         adsp = board.get('adsp')
         if adsp:
             out.append(f'\t\t.adsp = {{ .firmware = {c_string(adsp["firmware"])}, .memory = {adsp["memory"]:#010x}, '

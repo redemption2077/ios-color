@@ -313,6 +313,13 @@ tags yet, so the current work is one section.
 - A computer on the cable costs less power while nothing is sent: `hakios-usbmuxd` sleeps until there is something to do (it
   woke the processor some 320 times a second), and the kernel looks at the USB controller every 10 ms instead of every 1 ms
 - Settings > Accessibility > Touch has Apple's Tap to Wake row, and its switch works: until now a tap always woke the display
+- Settings > Display & Brightness > Raise to Wake works: switched off, lifting the phone no longer wakes the display
+- One island with Siri, not two: while Siri listened, the window of the microphone's dot showed a second Dynamic Island 2 pt
+  under the real one
+- Apps no longer open with a black screen: the pictures of their launch screens are written as JPEG or PNG (from #85, by jiuyan660).
+- The Weather icons show in the Home Screen's Customize sheet (from #85, by jiuyan660).
+- Pictures the processor has drawn reach memory before the GPU reads them: no more scrambled rows in buttons and labels from
+  this cause; only changed pictures are written out (#77, by couai).
 
 ## Unreleased: one image for a phone, a phone's own repository, Bluetooth, the kernel's own UFS driver
 

@@ -279,7 +279,7 @@ printf 'd\t755\t0\t0\t/private/var/hakios_sapd\nd\t700\t0\t0\t/private/var/hakio
 cat > "$T/etc/inject.conf" <<'CONF'
 /hakios/lib/libhakios.dylib backboardd containermanagerd containermanagerd_system
 /hakios/lib/libhakios-sb.dylib SpringBoard
-/hakios/lib/libhakios-island.dylib SpringBoard
+/hakios/lib/libhakios-island.dylib SpringBoard Siri
 /hakios/lib/libhakios-cellular.dylib SpringBoard Preferences MobilePhone
 /hakios/lib/libhakios-volume.dylib SpringBoard
 /hakios/lib/libhakios-installer.dylib SpringBoard
@@ -296,6 +296,8 @@ cat > "$T/etc/inject.conf" <<'CONF'
 /hakios/lib/libhakios-tweaks.dylib Sileo @apps /var/jb/Applications/ /jb-rw/procursus/Applications/
 /hakios/lib/libhakios-edgeback.dylib SpringBoard
 /hakios/lib/libhakios-clock.dylib SpringBoard chronod /Applications/
+/hakios/lib/libhakios-sbstyle.dylib SpringBoard
+/hakios/lib/libhakios-xbsnap.dylib splashboardd
 /hakios/lib/libhakios-edgeback-app.dylib +edgeback Preferences @apps /var/jb/Applications/ /jb-rw/procursus/Applications/ /var/containers/Bundle/Application/
 /hakios/lib/libhakios-app.dylib Sileo
 /hakios/lib/libhakios-sms.dylib imagent MessagesBlastDoorService UnknownSendersBlastDoorService MobileSMS

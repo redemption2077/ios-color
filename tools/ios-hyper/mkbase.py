@@ -14,6 +14,7 @@ import gzip
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -26,6 +27,7 @@ ap.add_argument('--mu', required=True, help="uefi/build.sh's Mu-Silicium tree")
 ap.add_argument('--fd', required=True)
 ap.add_argument('--dtb', required=True)
 ap.add_argument('--payload', required=True, help='an "XNUP" container (arch/arm64/boot/mkpayload.py)')
+ap.add_argument('--cc', help='C compiler for the fairlady BootShim (the build passes host.sh\'s choice)')
 ap.add_argument('-o', '--output', required=True)
 args = ap.parse_args()
 
@@ -41,17 +43,26 @@ if args.board == 'fairlady':
     # Keep x0 across the FD relocation. PEI validates the real ABL FDT
     # before copying XNUP in the Kernel reservation. No early DDR writes
     # at the Xiaomi address, no dummy ramdisk on the Android v4 boot image.
+    # Compile with the compiler host.sh resolved (Xcode on macOS, LLVM on
+    # Linux/WSL), and link with zig's lld on both so the raw shim is the same.
+    # This step must not call xcrun: the final packaging runs outside the
+    # kernel's xcrun wrapper.
     src = Path(shim_dir).resolve() / 'BootShim.S'
-    subprocess.check_call(['xcrun', 'clang', '-target', 'aarch64-none-elf', '-ffreestanding',
+    cc = args.cc or os.environ.get('FL_DARWIN_CC') or shutil.which('clang')
+    if not cc or not os.path.isfile(cc):
+        sys.exit('mkbase.py: no C compiler for the PLZ110 BootShim (pass --cc or set FL_DARWIN_CC)')
+    subprocess.check_call([cc, '-target', 'aarch64-none-elf', '-ffreestanding',
                            '-fno-builtin', '-fno-stack-protector', '-fshort-wchar', '-mgeneral-regs-only',
                            '-DFAIRLADY_C25=1', '-DREQUIRES_KERNEL_HEADER=1', f'-DFD_BASE={FD_BASE:#x}', f'-DFD_SIZE={FD_SIZE:#x}',
                            '-c', src, '-o', 'BootShim.elf'], cwd=shim_dir)
+    subprocess.check_call([sys.executable, '-m', 'ziglang', 'ld.lld', '--oformat=binary', '-Ttext=0',
+                           '-e', '0', '-o', 'BootShim.bin', 'BootShim.elf'], cwd=shim_dir)
 if sys.platform == 'darwin':
     if args.board != 'fairlady':
         subprocess.check_call(cmd + ['BootShim.elf'], cwd=shim_dir)
-    subprocess.check_call([sys.executable, '-m', 'ziglang', 'ld.lld', '--oformat=binary', '-Ttext=0',
-                           '-e', '0', '-o', 'BootShim.bin', 'BootShim.elf'], cwd=shim_dir)
-else:
+        subprocess.check_call([sys.executable, '-m', 'ziglang', 'ld.lld', '--oformat=binary', '-Ttext=0',
+                               '-e', '0', '-o', 'BootShim.bin', 'BootShim.elf'], cwd=shim_dir)
+elif args.board != 'fairlady':
     subprocess.check_call(cmd, cwd=shim_dir, stdout=subprocess.DEVNULL)
 shim = open(os.path.join(shim_dir, 'BootShim.bin'), 'rb').read()
 fd = open(args.fd, 'rb').read()

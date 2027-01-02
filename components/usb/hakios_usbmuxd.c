@@ -166,7 +166,8 @@ send_mux_frame(int usb_fd, uint32_t proto, const uint8_t *body, size_t body_len)
 	wr32be(frame + 4, (uint32_t)total);
 	if (hdr_len == MUX_HDR_LEN) {
 		wr32be(frame + 8, MUX_MAGIC);
-		wr16be(frame + 12, ++usb_tx_seq);
+		/* The first v2 frame after a handshake has sequence 0. */
+		wr16be(frame + 12, usb_tx_seq++);
 		wr16be(frame + 14, usb_rx_seq);
 	}
 	if (body_len > 0) {

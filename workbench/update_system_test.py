@@ -249,6 +249,14 @@ elif what == 'disable':
 json.dump(s, open(state, 'w'))
 sys.exit(rc)
 '''
+FAKE_SERVICE = '''#!/bin/sh
+# ColorOS is active in B in the fairlady tests: slot number 1.
+case $3 in
+1|2) echo "Result: Parcel(00000000 00000001)" ;;
+4) echo "Result: Parcel(00000000 00000000)" ;;
+6|7) [ "$5" = 1 ] && echo "Result: Parcel(00000000 00000001)" || echo "Result: Parcel(00000000 00000000)" ;;
+esac
+'''
 
 
 class FakePhone:
@@ -263,7 +271,7 @@ class FakePhone:
             d.mkdir(parents=True, exist_ok=True)
         for name, text in (('adb', FAKE_ADB), ('su', FAKE_SU), ('getprop', FAKE_GETPROP), ('id', FAKE_ID), ('df', FAKE_DF),
                            ('blockdev', FAKE_BLOCKDEV), ('stat', FAKE_STAT),
-                           ('setsid', FAKE_SETSID), ('gsi_tool', FAKE_GSI_TOOL)):
+                           ('setsid', FAKE_SETSID), ('gsi_tool', FAKE_GSI_TOOL), ('service', FAKE_SERVICE)):
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
         self.set_state(gsi='installed')
@@ -368,6 +376,36 @@ def mkimage(path, seed, size, volume='System', launchers=('launchd', 'launchd.da
     subprocess.run([sys.executable, str(MKAPFS), '-o', str(path), '%s=%s' % (volume, tree)], check=True, stdout=subprocess.DEVNULL)
     shutil.rmtree(tree)
     return Path(path)
+
+
+FAIRLADY_CHAIN = ('xbl xbl_config abl tz hyp aop aop_config devcfg keymaster qupfw cpucp cpucp_dtb '
+                  'shrm uefi uefisecapp featenabler tz_qti_config tz_ac_config hyp_ac_config xbl_ac_config '
+                  'secretkeeper soccp tme_fw tme_config tme_seq_patch').split()
+
+
+def fairlady_boot_state(root):
+    """A complete older boot chain and 96 MiB Android boots for both slots;
+    returns the active boot's digest for the test C.25 pin."""
+    by = root / 'dev/block/by-name'
+    by.mkdir(parents=True, exist_ok=True)
+    for side in ('a', 'b'):
+        for name in FAIRLADY_CHAIN:
+            data = bytearray(random.Random(name + side).randbytes(9000))
+            if name in ('xbl', 'xbl_config', 'abl', 'uefi'):
+                data[:4] = b'\x7fELF'
+                data[4:7] = bytes([2, 1, 1])
+                struct.pack_into('<H', data, 16, 2)
+                struct.pack_into('<H', data, 18, 40)
+                struct.pack_into('<Q', data, 32, 64)
+                struct.pack_into('<H', data, 54, 56)
+                struct.pack_into('<H', data, 56, 1)
+                struct.pack_into('<IIQQQQQQ', data, 64, 1, 5, 4096, 0, 0, 4096, 4096, 4096)
+            (by / ('%s_%s' % (name, side))).write_bytes(data)
+        with open(by / ('boot_' + side), 'wb') as f:
+            f.write(b'ANDROID!')
+            f.write(random.Random('boot' + side).randbytes(9_000_000))
+            f.truncate(100663296)
+    return hashlib.sha256((by / 'boot_b').read_bytes()).hexdigest()
 
 
 IMAGES = None
@@ -821,13 +859,15 @@ class Install(unittest.TestCase):
                            'ro.boot.vbmeta.device_state': 'unlocked',
                            'ro.build.version.ota': 'PLZ110_11.C.25_1250_202612042338'}.items():
             self.p.prop(key, value)
+        stock_c25 = fairlady_boot_state(self.p.root)
         image = mkimage(self.tmp / 'fresh.apfs', 5, 3000000, fairlady=True)
         meta, data = (self.p.root / d / 'gsi/dsu' for d in ('metadata', 'data'))
         for root in (meta, data):
             root.mkdir(parents=True)
 
         def check(allowed):
-            rc, out = self.install(str(image), '256', IOS_HYPER_CHECK_ONLY='1')
+            rc, out = self.install(str(image), '256', IOS_HYPER_CHECK_ONLY='1',
+                                   IOS_HYPER_TEST_STOCK_C25=stock_c25)
             self.assertEqual(rc, 0 if allowed else 1, out)
             self.assertIn('256 GB DSU' if allowed else 'another DSU', out)
             self.assertNotIn('install', self.p.get_state().get('calls', []))
@@ -849,6 +889,24 @@ class Install(unittest.TestCase):
         (data / 'ioshyper').rmdir()
         (data / 'ioshyper').symlink_to(meta / 'ioshyper')
         check(False)
+
+    def test_fairlady_preflight_blocks_before_space_is_allocated(self):
+        for key, value in {'ro.product.device': 'OP64DDL1', 'ro.product.model': 'PLZ110',
+                           'ro.boot.prjname': '25821', 'ro.boot.slot_suffix': '_b',
+                           'ro.boot.vbmeta.device_state': 'unlocked',
+                           'ro.build.version.ota': 'PLZ110_11.C.25_1250_202612042338'}.items():
+            self.p.prop(key, value)
+        stock_c25 = fairlady_boot_state(self.p.root)
+        target_xbl = self.p.root / 'dev/block/by-name/xbl_a'
+        target_xbl.write_bytes(b'not an ELF boot component'.ljust(9000, b'\0'))
+        image = mkimage(self.tmp / 'fresh.apfs', 5, 3000000, fairlady=True)
+        rc, out = self.install(str(image), '256', IOS_HYPER_CHECK_ONLY='1',
+                               IOS_HYPER_TEST_STOCK_C25=stock_c25)
+        self.assertEqual(rc, 1, out)
+        self.assertIn('PLZ110 menu preflight failed', out)
+        self.assertIn('not a complete 64-bit ELF', out)
+        self.assertNotIn('install', self.p.get_state().get('calls', []))
+        self.assertFalse(self.copy.exists())
 
     def done(self, rc, out, disabled=1):
         self.assertEqual(rc, 0, out)

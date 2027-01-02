@@ -7,6 +7,7 @@ asks host.sh which paths it would use. The checked-in ColorOS menu art is also
 checked so a Linux build cannot silently depend on generating it with Swift.
 """
 import hashlib
+import os
 import shutil
 import subprocess
 import tempfile
@@ -98,6 +99,128 @@ class MenuArt(unittest.TestCase):
         build = ROOT / 'ios-hyper-build.sh'
         self.assertIn('tools/ios-hyper/fairlady/coloros.h', build.read_text())
         self.assertNotIn('xcrun swift', build.read_text())
+
+
+class Packaging(unittest.TestCase):
+    def test_bootshim_uses_the_host_compiler_on_both_hosts(self):
+        mkbase = (ROOT / 'tools/ios-hyper/mkbase.py').read_text()
+        build = (ROOT / 'ios-hyper-build.sh').read_text()
+        self.assertNotIn("'xcrun'", mkbase)
+        self.assertIn("args.cc or os.environ.get('FL_DARWIN_CC')", mkbase)
+        self.assertIn("'-m', 'ziglang'", mkbase)
+        self.assertIn('--cc "$FL_DARWIN_CC"', build)
+        self.assertIn('migrated the older cache', build)
+        setup = (ROOT / 'tools/ios-hyper/phone/ios-hyper-setup.sh').read_text()
+        self.assertNotIn('[ -s "$1" ]', setup)
+        self.assertIn('[ "$(blockdev --getsize64 "$1")" -gt 0 ]', setup)
+        self.assertIn('segment_used()', setup)
+        self.assertNotIn('bs=1 skip="$_off_lo"', setup)
+        self.assertIn('bs=4096 skip="$_seg_block" count="$_seg_blocks"', setup)
+
+
+class IdentityIsolation(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.repo = self.dir / 'repo'
+        tools = self.repo / 'tools/ios-hyper/fairlady'
+        tools.mkdir(parents=True)
+        for name in ('build.sh', 'host.sh'):
+            shutil.copy(ROOT / 'tools/ios-hyper/fairlady' / name, tools / name)
+        self.legacy = self.repo / 'private/PLZ110/config/hakios/identity/fairlady'
+        self.legacy.parent.mkdir(parents=True)
+        self.seed = '0123456789abcdef'
+        self.legacy.write_text(self.seed + '\n')
+        self.work = self.dir / 'work'
+        (self.work / 'out').mkdir(parents=True)
+        (self.work / 'boot').mkdir()
+        self.env = {
+            'HOME': str(self.dir), 'PATH': os.environ['PATH'], 'FL_HOST_OS': 'Linux',
+            'THEOS': str(self.dir / 'theos'), 'LLVM': str(self.dir / 'llvm'),
+            'REPO': str(self.repo), 'WORK': str(self.work), 'PHONE': str(self.dir / 'phone'),
+            'IPSW': str(self.dir / 'ipsw'), 'PHONE_PULL': str(self.dir / 'pull'), 'BOARD': 'fairlady',
+        }
+
+    def resolve(self, extra=None):
+        env = dict(self.env)
+        env.pop('XDG_CONFIG_HOME', None)
+        env.update(extra or {})
+        script = 'source "$REPO/tools/ios-hyper/fairlady/build.sh"; printf "%s" "${XDG_CONFIG_HOME:-}"'
+        result = subprocess.run([BASH, '-c', script], env=env, text=True, capture_output=True, check=True)
+        return result.stdout
+
+    def test_a_new_work_never_inherits_the_legacy_seed(self):
+        self.assertEqual(self.resolve(), str(self.work))
+        self.assertFalse((self.work / 'hakios/identity/fairlady').exists())
+
+    def test_an_old_build_keeps_the_seed_its_image_used(self):
+        (self.work / 'out/boot-avb.img').write_bytes(b'payload identity=' + self.seed.encode() + b'\0')
+        self.assertEqual(self.resolve(), str(self.work))
+        self.assertEqual((self.work / 'hakios/identity/fairlady').read_text(), self.seed + '\n')
+        self.assertEqual((self.work / 'hakios/identity/fairlady').stat().st_mode & 0o777, 0o600)
+
+    def test_explicit_config_wins_without_migration(self):
+        explicit = self.dir / 'explicit'
+        self.assertEqual(self.resolve({'XDG_CONFIG_HOME': str(explicit)}), str(explicit))
+        self.assertFalse((self.work / 'hakios/identity/fairlady').exists())
+
+    def test_an_existing_per_work_seed_is_not_replaced(self):
+        seed = self.work / 'hakios/identity/fairlady'
+        seed.parent.mkdir(parents=True)
+        seed.write_text('fedcba9876543210\n')
+        (self.work / 'out/boot-avb.img').write_bytes(b'payload identity=' + self.seed.encode() + b'\0')
+        self.assertEqual(self.resolve(), str(self.work))
+        self.assertEqual(seed.read_text(), 'fedcba9876543210\n')
+
+    def test_an_image_with_another_seed_does_not_import_the_legacy_one(self):
+        (self.work / 'out/boot-avb.img').write_bytes(b'payload identity=fedcba9876543210\0')
+        self.assertEqual(self.resolve(), str(self.work))
+        self.assertFalse((self.work / 'hakios/identity/fairlady').exists())
+
+
+class PhoneCache(unittest.TestCase):
+    def run_phone(self, work, board='popsicle'):
+        env = {**os.environ, 'ONLY': 'phone', 'BOARD': board, 'WORK': str(work), 'PHONE_PULL': ''}
+        return subprocess.run([BASH, str(ROOT / 'ios-hyper-build.sh')], env=env, cwd=ROOT,
+                              text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+
+    def test_old_xiaomi_cache_gets_the_slot_neutral_vbmeta_name(self):
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        (work / 'phone').mkdir()
+        (work / '.board').write_text('popsicle\n')
+        (work / 'phone/.done').touch()
+        (work / 'phone/boot_a-vbmeta.bin').write_bytes(b'footer')
+        result = self.run_phone(work)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual((work / 'phone/boot-vbmeta.bin').read_bytes(), b'footer')
+        self.assertEqual((work / 'phone/boot_a-vbmeta.bin').read_bytes(), b'footer')
+
+    def test_a_broken_cache_without_a_pull_is_explained(self):
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        (work / 'phone').mkdir()
+        (work / '.board').write_text('popsicle\n')
+        (work / 'phone/.done').touch()
+        result = self.run_phone(work)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('no boot-vbmeta.bin', result.stdout)
+
+
+class UsbSequence(unittest.TestCase):
+    def test_first_v2_frame_and_reconnect_start_at_zero(self):
+        compiler = shutil.which(os.environ.get('CC', 'cc'))
+        if compiler is None:
+            self.skipTest('no host C compiler')
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / 'usbmux_seq_test'
+            build = subprocess.run(
+                [compiler, '-std=gnu11', '-pthread', str(ROOT / 'workbench/usbmux_seq_test.c'), '-o', str(binary)],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            self.assertEqual(build.returncode, 0, build.stdout)
+            run = subprocess.run([str(binary)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, timeout=20)
+            self.assertEqual(run.returncode, 0, run.stdout)
 
 
 class XnuClang(unittest.TestCase):

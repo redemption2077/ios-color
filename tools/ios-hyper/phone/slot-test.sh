@@ -10,7 +10,25 @@ bad=0
 export T IOS_HYPER_PHONE_ROOT=$T/phone
 BN=$T/phone/dev/block/by-name
 COPIED="imagefv modem modemfirmware dsp bluetooth pdp_cdb vendor_boot init_boot dtbo recovery vbmeta"
-CORE="xbl abl tz hyp uefi aop devcfg"
+CHAIN="xbl xbl_config abl tz hyp aop aop_config devcfg keymaster qupfw cpucp cpucp_dtb shrm uefi uefisecapp featenabler tz_qti_config tz_ac_config hyp_ac_config xbl_ac_config secretkeeper soccp tme_fw tme_config tme_seq_patch"
+
+# one valid little-endian ELF64 executable for every core boot component
+python3 - "$T/elf64" <<'PY'
+import struct, sys
+data = bytearray(9000)
+data[:4] = b'\x7fELF'
+data[4] = 2                       # ELFCLASS64
+data[5] = 1                       # ELFDATA2LSB
+data[6] = 1                       # EV_CURRENT
+struct.pack_into('<H', data, 16, 2)   # ET_EXEC
+struct.pack_into('<H', data, 18, 40)  # AArch64 (xbl_config uses a custom value; only the header shape is checked)
+struct.pack_into('<Q', data, 32, 64)  # e_phoff
+struct.pack_into('<H', data, 54, 56)  # e_phentsize
+struct.pack_into('<H', data, 56, 1)   # e_phnum
+data[64:] = bytes((i * 37 + 11) & 0xff for i in range(len(data) - 64))
+struct.pack_into('<IIQQQQQQ', data, 64, 1, 5, 4096, 0, 0, 4096, 4096, 4096)
+open(sys.argv[1], 'wb').write(data)
+PY
 
 mkdir "$T/bin"
 stub() { printf '#!/bin/sh\n%s\n' "$2" > "$T/bin/$1"; chmod +x "$T/bin/$1"; }
@@ -40,6 +58,8 @@ image "$T/old.img" boot_b
 image "$T/fairlady-old.img" boot_a
 printf 'ios-hyper fairlady ' | dd of="$T/fairlady-old.img" bs=1 seek=8388672 conv=notrunc 2>/dev/null
 old_digest=$(sha256sum "$T/fairlady-old.img" | cut -c1-64)
+menu_sum() { { dd if="$1" bs=1M count=92 2>/dev/null; dd if="$1" bs=4096 skip=24575 count=1 2>/dev/null; } | sha256sum | cut -c1-64; }
+first4k() { dd if="$1" bs=4096 count=1 2>/dev/null | sha256sum | cut -c1-64; }
 
 # a slot as the boot control service counts them
 number() { if [ "$1" = a ]; then echo 0; else echo 1; fi; }
@@ -47,7 +67,13 @@ phone() { # HYPEROS MENU
 	H=$1 M=$2
 	rm -rf "$T/phone"; mkdir -p "$BN" "$T/phone/data/local/tmp" "$T/phone/data/adb/service.d"
 	echo "slot=_$H" > "$T/props"; number "$H" > "$T/active"; cp "$T/active" "$T/current"; echo 0 > "$T/merge"; : > "$T/log"
-	for p in $CORE; do head -c 9000 /dev/urandom > "$BN/${p}_a"; cp "$BN/${p}_a" "$BN/${p}_b"; done
+	for p in $CHAIN; do
+		case " $CHAIN " in
+		*" $p "*) cp "$T/elf64" "$BN/${p}_a" ;;
+		*) head -c 9000 /dev/urandom > "$BN/${p}_a" ;;
+		esac
+		cp "$BN/${p}_a" "$BN/${p}_b"
+	done
 	for p in $COPIED; do head -c 70000 /dev/urandom > "$BN/${p}_$H"; head -c 70000 /dev/zero > "$BN/${p}_$M"; done
 	{ printf 'ANDROID!'; head -c 9000000 /dev/urandom; } > "$BN/boot_$H"; truncate -s 96M "$BN/boot_$H" "$BN/boot_$M"
 	sums > "$T/before"
@@ -105,6 +131,8 @@ for way in "a b" "b a"; do
 done
 phone b a; refused "an old build into slot a" "only works in slot b" ios-hyper-setup.sh "$T/old.img"
 phone a b; run ios-hyper-setup.sh "$T/old.img"; check "an old build into slot b, as before" eval '[ $? = 0 ] && cmp -s "$T/old.img" "$BN/boot_b"'
+phone a b; refused "PLZ110 boot preflight on a Xiaomi" "is for PLZ110 only" ios-hyper-setup.sh --check-boot
+phone b a; refused "PLZ110 switch preflight on a Xiaomi" "is for PLZ110 only" ios-hyper-setup.sh --check-switch
 echo "slot=" > "$T/props"; refused "no slot said" "does not say which slot" ios-hyper-setup.sh "$T/new.img"
 # OnePlus 15T C.25, either ColorOS slot. The active boot is stock C.25 and
 # the inactive one may hold any older firmware. Setup may only replace the
@@ -148,6 +176,31 @@ esac'
 	image "$T/fairlady.img" boot_a,boot_b
 	printf 'ios-hyper fairlady ' | dd of="$T/fairlady.img" bs=1 seek=8388672 conv=notrunc 2>/dev/null
 	digest=$(sha256sum "$T/fairlady.img" | cut -c1-64)
+	# No DSU exists yet: this is the check install-system runs before it
+	# allocates any space.
+	run ios-hyper-setup.sh --check-boot; check "menu preflight before a DSU" [ $? = 0 ]
+	check "--check-boot wrote nothing" eval 'untouched && [ ! -e "$T/phone/data/adb/ios-hyper/stock" ]'
+	cp "$BN/xbl_$H" "$BN/xbl_$M"
+	printf X | dd of="$BN/xbl_$M" bs=1 seek=8000 conv=notrunc 2>/dev/null
+	run ios-hyper-setup.sh --check-boot
+	check "a different complete inactive boot chain is accepted" eval '[ $? = 0 ] && grep -q "complete boot chain of its own" "$T/said"'
+	cp "$BN/xbl_$H" "$BN/xbl_$M"
+	mv "$BN/xbl_$M" "$T/xbl.save"
+	refused "missing inactive XBL" "incomplete inactive boot chain" ios-hyper-setup.sh --check-boot
+	mv "$T/xbl.save" "$BN/xbl_$M"
+	mv "$BN/xbl_$H" "$T/xbl.active.save"
+	refused "incomplete active XBL is named as such" "active C.25 partition missing" ios-hyper-setup.sh --check-boot
+	mv "$T/xbl.active.save" "$BN/xbl_$H"
+	head -c 9000 /dev/zero > "$BN/xbl_config_$M"
+	refused "zeroed inactive XBL_CONFIG" "empty or zeroed" ios-hyper-setup.sh --check-boot
+	cp "$BN/xbl_config_$H" "$BN/xbl_config_$M"
+	head -c 9000 /dev/urandom > "$BN/uefi_$M"
+	refused "corrupt inactive UEFI" "not a complete 64-bit ELF" ios-hyper-setup.sh --check-boot
+	cp "$BN/uefi_$H" "$BN/uefi_$M"
+	cp "$T/elf64" "$BN/xbl_$M"
+	dd if=/dev/zero of="$BN/xbl_$M" bs=1 seek=4096 count=4096 conv=notrunc 2>/dev/null
+	refused "inactive XBL with a zeroed load segment" "not a complete 64-bit ELF" ios-hyper-setup.sh --check-boot
+	cp "$BN/xbl_$H" "$BN/xbl_$M"
 	mkdir -p "$T/phone/metadata/gsi/dsu/ioshyper"
 	echo ioshyper > "$T/phone/metadata/gsi/dsu/active"
 	touch "$T/phone/metadata/gsi/dsu/ioshyper/complete"
@@ -188,6 +241,21 @@ esac'
 		check "the other slot's backup is kept" eval 'grep -q "  boot_a.img\$" "$T/phone/data/adb/ios-hyper/stock/SHA256SUMS" && cmp -s "$T/boot_m.bak" "$T/phone/data/adb/ios-hyper/stock/boot_a.img"'
 	fi
 	refused "no Xiaomi restart shortcut" "boot menu" restart-to-ios.sh
+	check "the completed menu has its own digest record" eval '[ -s "$T/phone/data/adb/ios-hyper/stock/menu_$M.sha256" ]'
+	mv "$T/phone/data/adb/ios-hyper/stock/menu_$M.sha256" "$T/menu.sha.save"
+	refused "switch requires a completion record" "no verified completion record" ios-hyper-switch.sh --no-reboot
+	mv "$T/menu.sha.save" "$T/phone/data/adb/ios-hyper/stock/menu_$M.sha256"
+	cp "$T/fairlady.img" "$T/menu.img.save"
+	printf X | dd of="$BN/boot_$M" bs=1 seek=4096 conv=notrunc 2>/dev/null
+	refused "switch refuses an incomplete menu" "no verified completion record" ios-hyper-switch.sh --no-reboot
+	cp "$T/menu.img.save" "$BN/boot_$M"
+	cp "$BN/xbl_$M" "$T/xbl.menu.save"
+	printf X | dd of="$BN/xbl_$M" bs=1 seek=0 conv=notrunc 2>/dev/null
+	refused "switch rechecks the inactive boot chain" "not a complete 64-bit ELF" ios-hyper-switch.sh --no-reboot
+	cp "$T/xbl.menu.save" "$BN/xbl_$M"
+	# The menu may write its own log there; this must not invalidate the
+	# immutable record and block a later start.
+	head -c 4096 /dev/urandom | dd of="$BN/boot_$M" bs=1M seek=93 conv=notrunc 2>/dev/null
 	run ios-hyper-switch.sh --no-reboot; check "switch: slot $M starts" eval '[ $? = 0 ] && active $M'
 	number "$H" > "$T/active"; cp "$T/active" "$T/current"
 	run ios-hyper-setup.sh --restore; check "restore the inactive slot" eval '[ $? = 0 ] && cmp -s "$T/boot_m.bak" "$BN/boot_$M"'
@@ -207,6 +275,28 @@ esac'
 	mv "$B/SHA256SUMS" "$T/sums.bak"
 	refused "a backup without a digest record is refused" "saved boot_$M failed verification" ios-hyper-setup.sh --restore
 	mv "$T/sums.bak" "$B/SHA256SUMS"
+	# An interrupted write leaves the first part of our image and later
+	# partial or original bytes. The write marker plus the verified original
+	# makes restore possible without treating an unrelated boot as ours.
+	saved=$(awk -v name="boot_$M.img" '$2 == name {print $1}' "$B/SHA256SUMS")
+	printf '%s %s %s\n' "$(menu_sum "$T/fairlady.img")" "$(first4k "$T/fairlady.img")" "$saved" \
+		> "$B/.installing_boot_$M"
+	cp "$T/boot_m.bak" "$BN/boot_$M"
+	dd if="$T/fairlady.img" of="$BN/boot_$M" bs=1M count=1 conv=notrunc 2>/dev/null
+	run ios-hyper-setup.sh --restore; check "restore recovers a partial menu write" eval '[ $? = 0 ] && cmp -s "$T/boot_m.bak" "$BN/boot_$M"'
+	check "the interrupted marker and menu record are removed" eval '[ ! -e "$B/.installing_boot_$M" ] && [ ! -e "$B/menu_$M.sha256" ]'
+	printf '%s %s %s\n' "$(menu_sum "$T/fairlady.img")" "$(first4k "$T/fairlady.img")" "$saved" \
+		> "$B/.installing_boot_$M"
+	cp "$T/boot_m.bak" "$BN/boot_$M"
+	dd if="$T/fairlady.img" of="$BN/boot_$M" bs=1 count=4 conv=notrunc 2>/dev/null
+	run ios-hyper-setup.sh --restore; check "restore recovers a boot with an interrupted header" eval '[ $? = 0 ] && cmp -s "$T/boot_m.bak" "$BN/boot_$M"'
+	run ios-hyper-setup.sh "$T/fairlady.img" "$digest"; check "install after a partial-write recovery" [ $? = 0 ]
+	printf '%s %s %s\n' "$(menu_sum "$T/fairlady.img")" "$(first4k "$T/fairlady.img")" "$saved" \
+		> "$B/.installing_boot_$M"
+	{ printf 'ANDROID!'; head -c 9000000 /dev/urandom; } > "$BN/boot_$M"; truncate -s 96M "$BN/boot_$M"
+	refused "restore refuses another boot under a stale write marker" "changed outside ios-hyper" ios-hyper-setup.sh --restore
+	rm -f "$B/.installing_boot_$M"
+	cp "$T/menu.img.save" "$BN/boot_$M"
 	cp "$BN/boot_$M" "$T/menu.bak"
 	{ printf 'ANDROID!'; head -c 9000000 /dev/urandom; } > "$BN/boot_$M"; truncate -s 96M "$BN/boot_$M"
 	refused "boot changed outside ios-hyper" "changed outside ios-hyper" ios-hyper-setup.sh --check "$T/fairlady.img" "$digest"

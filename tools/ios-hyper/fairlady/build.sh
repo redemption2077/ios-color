@@ -19,15 +19,36 @@ export XNU_SRC=${XNU_SRC:-$WORK/xnu} XNUDEPS=${XNUDEPS:-$WORK/xnu-deps}
 export EXT=${EXT:-$WORK/external} FW_DIR="$PHONE/fw"
 case "$EXT" in /*) ;; *) export EXT="$PWD/$EXT" ;; esac
 export KCONFIG_FRAGMENTS="fairlady.config"
-# The identity seed is per phone. New builds keep it under WORK; a seed in
-# the old shared location is reused so existing installs do not change their
-# identity. When that legacy seed is present, a second phone needs its own
-# XDG_CONFIG_HOME.
+# The identity seed is per phone. A build keeps it under WORK. An old seed
+# under private/PLZ110/config belongs to the builds that already carry it;
+# migrate it only for a WORK whose image proves that dependency. A new WORK
+# never silently inherits it. Set XDG_CONFIG_HOME explicitly to adopt a seed.
+fl_work_uses_identity() {
+	local seed=$1 f
+	for f in "$WORK"/out/boot*.img "$WORK"/boot/boot_b.img "$WORK"/boot/base.img; do
+		[ -f "$f" ] && [ ! -L "$f" ] || continue
+		LC_ALL=C grep -a -q -F "identity=$seed" "$f" 2>/dev/null && return 0
+	done
+	return 1
+}
+
 if [ -z "${XDG_CONFIG_HOME:-}" ]; then
 	if [ -f "$WORK/hakios/identity/fairlady" ]; then
 		XDG_CONFIG_HOME=$WORK
 	elif [ -f "$REPO/private/PLZ110/config/hakios/identity/fairlady" ]; then
-		XDG_CONFIG_HOME=$REPO/private/PLZ110/config
+		legacy_identity=$REPO/private/PLZ110/config/hakios/identity/fairlady
+		legacy_seed=$(cat "$legacy_identity")
+		if [ "${#legacy_seed}" = 16 ] && [ ! -L "$WORK/out" ] && [ ! -L "$WORK/boot" ] &&
+			fl_work_uses_identity "$legacy_seed"; then
+			mkdir -p "$WORK/hakios/identity"
+			cp "$legacy_identity" "$WORK/hakios/identity/fairlady"
+			chmod 600 "$WORK/hakios/identity/fairlady"
+			XDG_CONFIG_HOME=$WORK
+			echo "fairlady: kept this WORK's existing identity seed (migrated from private/PLZ110/config)" >&2
+		else
+			XDG_CONFIG_HOME=$WORK
+			echo "fairlady: $WORK gets its own identity seed; the legacy private/PLZ110/config seed is not reused. Set XDG_CONFIG_HOME to adopt it deliberately." >&2
+		fi
 	else
 		XDG_CONFIG_HOME=$WORK
 	fi

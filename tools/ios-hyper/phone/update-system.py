@@ -5,6 +5,9 @@ usage: tools/ios-hyper/phone/update-system.py SYSTEM.apfs             check ever
                                                                      writes nothing to the DSU (the default)
        tools/ios-hyper/phone/update-system.py SYSTEM.apfs --write     write it: iOS's system part only, read back and compared
        tools/ios-hyper/phone/update-system.py SYSTEM.apfs --compare   read only: is SYSTEM.apfs the system iOS starts from now?
+       tools/ios-hyper/phone/update-system.py SYSTEM.apfs --check-install
+                                                                     image check plus the PLZ110 no-DSU menu preflight
+                                                                     used by install-system.sh before allocating space
 
 (The check and --compare put two small text files in /data/local/tmp/ioshyper-update -- the plan and the phone's half,
 which checks the plan there -- and take them away again; --write puts a copy of the image there too.)
@@ -64,6 +67,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 sys.path.insert(0, os.path.join(REPO, 'tools', 'apfs'))
 import apfs  # noqa: E402
+SETUP_SCRIPT = os.path.join(HERE, 'ios-hyper-setup.sh')
 
 BS = 4096
 BOARD_DTS = os.path.join(REPO, 'arch', 'arm64', 'boot', 'dts', 'popsicle', 'board.dts')
@@ -352,6 +356,26 @@ def phone_board(phone):
     raise Refused(f'unsupported Android device or firmware: {device}')
 
 
+def check_boot_install(phone):
+    """The no-DSU half of the PLZ110 install: can its inactive boot chain and
+    saved boot state hold the menu? Run before any space is allocated."""
+    remote = '/data/local/tmp/ios-hyper-setup.sh'
+    phone.push(SETUP_SCRIPT, remote)
+    out = phone.su('sh %s --check-boot; echo ios-hyper-setup-rc=$?' % shlex.quote(phone.p(remote)))
+    lines = [line.strip() for line in out.splitlines() if line.strip()]
+    rc = None
+    for line in reversed(lines):
+        found = re.fullmatch(r'ios-hyper-setup-rc=(\d+)', line)
+        if found:
+            rc = int(found.group(1))
+            break
+    if rc == 0:
+        say('PLZ110 menu preflight passed: active C.25, complete inactive boot chain, saved boot state')
+        return
+    reason = next((line.split('STOP: ', 1)[1] for line in reversed(lines) if 'STOP: ' in line), None)
+    raise Refused('PLZ110 menu preflight failed%s' % (': ' + reason if reason else ''))
+
+
 def inspect(phone, system_end):
     """everything about the phone's DSU this needs, read and checked; writes nothing"""
     if phone.run('get-state').strip() != 'device':
@@ -524,6 +548,8 @@ def main(argv):
     phone = Phone()
     try:
         board = phone_board(phone)
+        if '--check-install' in flags and board == 'fairlady':
+            check_boot_install(phone)
         system_end = system_end_blocks(BOARD_DTS.replace('/popsicle/', f'/{board}/'))
         image_blocks, image_sha = check_image(image, system_end, board)
         if '--check-install' in flags:

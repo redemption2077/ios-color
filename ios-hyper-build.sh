@@ -123,7 +123,21 @@ step_phone() {
 		mv "$PHONE.new" "$PHONE"
 		return
 	fi
-	[ -f "$PHONE/.done" ] && { echo "already arranged ($PHONE)"; return; }
+	# The cached files predate boot-vbmeta.bin's slot-neutral name: Xiaomi
+	# users may only have the old boot_a-vbmeta.bin. Reuse that verified
+	# output instead of re-extracting or failing in step_boot. New caches
+	# get boot-vbmeta.bin from arrange-phone-files.py.
+	if [ -f "$PHONE/.done" ] && [ -s "$PHONE/boot-vbmeta.bin" ]; then
+		echo "already arranged ($PHONE)"
+		return
+	fi
+	if [ -f "$PHONE/.done" ] && [ -s "$PHONE/boot_a-vbmeta.bin" ]; then
+		cp "$PHONE/boot_a-vbmeta.bin" "$PHONE/boot-vbmeta.bin"
+		echo "migrated the older cache: boot_a-vbmeta.bin -> boot-vbmeta.bin"
+		return
+	fi
+	[ -d "${PHONE_PULL:-}/partitions" ] ||
+		die "the cached phone files in $PHONE have no boot-vbmeta.bin; run pull-phone.sh into a new directory and set PHONE_PULL to rebuild them"
 	rm -rf "$PHONE"
 	BINARIES=$MU/Binaries python3 -I "$REPO/tools/ios-hyper/phone/arrange-phone-files.py" "$PHONE_PULL" "$PHONE"
 	touch "$PHONE/.done"
@@ -170,7 +184,7 @@ step_kernel() {
 	# this phone's audio graphs (out of its calibration database) and firmware: into the tree, never published
 	cp "$PHONE"/audio/sm8850_adsp_*.h "$REPO/drivers/board/"
 	rm -rf "$REPO/firmware/$BOARD/fw"; mkdir -p "$REPO/firmware/$BOARD"
-	cp -r "$PHONE/fw" "$REPO/firmware/$BOARD/fw"
+	cp -R "$PHONE/fw" "$REPO/firmware/$BOARD/fw"
 	# pandora's rear touch (a FocalTech the host loads, board/goodix.c): its firmware from this phone, into the tree only;
 	# without it the kernel has the empty stand-in and the rear touch says "no firmware built in"
 	local fts="${PHONE_PULL:-}/odm/firmware/focaltech_ts_fw.bin"
@@ -319,8 +333,13 @@ step_boot() {
 	local line="loader_return_after=0 sb_delay=8 $cores torch=$torch cam=$CAM island=$ISLAND buttons=1 identity=$SEED"
 	line="$line ufs=2 ufs_write=1$storage untethered=1 $options$power_arg ${BOOT_ARGS_EXTRA:-}"
 	[ ${#line} -le 500 ] || die "the boot line is ${#line} characters: the loader refuses more than ~525"
-	"$py" "$REPO/tools/ios-hyper/mkbase.py" --board "$BOARD" --mu "$MU" --fd "$B/SILICIUM_UEFI.fd" --dtb "$PHONE/uefi/$BOARD.dtb" \
-		--payload "$B/payload.bin" -o "$B/base.img"
+	if [ "$BOARD" = fairlady ]; then
+		"$py" "$REPO/tools/ios-hyper/mkbase.py" --board "$BOARD" --cc "$FL_DARWIN_CC" --mu "$MU" \
+			--fd "$B/SILICIUM_UEFI.fd" --dtb "$PHONE/uefi/$BOARD.dtb" --payload "$B/payload.bin" -o "$B/base.img"
+	else
+		"$py" "$REPO/tools/ios-hyper/mkbase.py" --board "$BOARD" --mu "$MU" --fd "$B/SILICIUM_UEFI.fd" \
+			--dtb "$PHONE/uefi/$BOARD.dtb" --payload "$B/payload.bin" -o "$B/base.img"
+	fi
 	python3 "$REPO/tools/ios-hyper/mkrecovery.py" --base "$B/base.img" --fd "$B/SILICIUM_UEFI.fd" --max 100663296 \
 		--loader-payload "$B/payload.bin" --kernel "$B/kernel" --root "$B/root.apfs" --resident "$B/flashboot.apfs" \
 		--cmdline "$line" --label "ios-hyper $BOARD $(date +%Y-%m-%d)" -o "$B/boot_b.img"

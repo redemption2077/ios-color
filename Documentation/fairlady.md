@@ -12,7 +12,7 @@ The phone brought up eight cores and native UFS, restored Data after a restart, 
 
 ## Host setup
 
-The build runs on an Apple Silicon Mac with Xcode, on Linux, or on Windows through WSL 2. Linux and WSL use Theos' cctools ld64 and LLVM instead of Xcode; the phone steps and the resulting images are the same. Keep the repository path free of spaces and budget about 100 GB for a first build, including the IPSW and temporary files. The verified Linux host is Ubuntu 26.04 arm64; the WSL 2 route uses the same steps but has not been run on Windows yet, and the Windows assistant targets the Xiaomi boards.
+The build runs on an Apple Silicon Mac with Xcode, on Linux, or on Windows through WSL 2. Linux and WSL use Theos' cctools ld64 and LLVM instead of Xcode; the phone steps and the resulting images are the same. Keep the repository path free of spaces and budget about 100 GB for a first build, including the IPSW and temporary files. Linux validation used Ubuntu 26.04 arm64 and x86_64; on x86_64 the final BootShim and boot-image packaging were rebuilt, while a full clean x86_64 build and the WSL 2 route have not yet been run from scratch. The Windows assistant targets the Xiaomi boards.
 
 ### macOS
 
@@ -51,6 +51,8 @@ export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 
 The script installs the Ubuntu packages, Theos' Linux toolchain and `iPhoneOS16.5.sdk` under `.tools/theos`, Rust 1.99.1 with `aarch64-apple-ios`, Rust `nightly-2026-12-25` with `rust-src`, the Python environments, `ipsw` and `rcodesign`. LLVM 21 supplies clang and the Mach-O binary utilities; Theos supplies the cctools ld64 used to link native arm64e code. `rcodesign` signs the Control Center bundle because Xcode's `codesign` is not available there. `--check` only reports what is missing.
 
+The final BootShim step uses the compiler selected by `host.sh` (Xcode's clang on macOS, LLVM on Linux/WSL) and zig's lld on both. It does not call `xcrun` on Linux.
+
 Windows' WSL 2 needs a way to reach the phone over USB. Either attach it to WSL with [usbipd-win](https://github.com/dorssel/usbipd-win) and install Linux `adb`/`fastboot`, or call the Windows `adb.exe` from WSL through a wrapper on `PATH`. The phone scripts use `adb` and must not be run as root inside Ubuntu.
 
 ## Build without writing to the phone
@@ -69,7 +71,7 @@ bash ios-hyper-build.sh
 (cd "$WORK/out" && sha256sum -c SHA256SUMS)              # Linux/WSL
 ```
 
-After the pull, no connected phone is needed for builds. Keep the exports in your shell or in the ignored `ios-hyper.conf`. Use a fresh `WORK` for a different phone. The build fetches pinned dependencies, generates the board tables and builds Mu, XNU, libraries, the system image and the menu. The two output images are a matched pair. A checkout without an identity seed keeps it under `$WORK/hakios/identity/fairlady`. An existing seed under `private/PLZ110/config/` is reused for compatibility and is shared by every `WORK` in that checkout, so assign it to one phone. For an additional phone, set `XDG_CONFIG_HOME` to a new directory before building. Keep each seed across updates; never share one identity between two phones.
+After the pull, no connected phone is needed for builds. Keep the exports in your shell or in the ignored `ios-hyper.conf`. Use a fresh `WORK` for a different phone. The build fetches pinned dependencies, generates the board tables and builds Mu, XNU, libraries, the system image and the menu. The two output images are a matched pair. Each `WORK` keeps its identity seed under `$WORK/hakios/identity/fairlady`; a new or empty `WORK` never inherits the legacy seed in `private/PLZ110/config/`. If an older `WORK`'s existing boot image already contains that seed's `identity=` argument, the seed is copied into that `WORK` once. Set `XDG_CONFIG_HOME` explicitly to adopt a particular seed for another directory. Keep each seed across updates and never share one identity between two phones.
 
 Before pulling, enable Bluetooth once and check that ColorOS has the correct date and time. The pull reads the factory radio calibration, controller addresses and PMIC clock offset. Pairing keys stay in ColorOS. Firmware, calibration, generated images and device logs are private. Keep them off GitHub.
 
@@ -101,9 +103,16 @@ Linux and WSL use the shared 7-Zip unpacker and leave no disk images mounted. To
 > [!WARNING]
 > The following operations can prevent booting and can cause data loss. Read [Security](../SECURITY.md), back up personal data, both slots' critical partitions and partition tables off-device, and verify the backups. Make sure you can enter bootloader fastboot and recover ColorOS's slot without Android. Keep external power available. Battery telemetry is incomplete under iOS.
 
-Check the bootloader is unlocked and ColorOS C.25 is active in slot A or B, healthy, marked successful, and has no pending OTA or merge. The [installer](../tools/ios-hyper/phone/ios-hyper-setup.sh) checks the PLZ110 model and project, the running C.25 build, the stock C.25 boot digest of the active slot, the inactive slot's boot before backing it up, saved backups on later installs, the image label and size, and the disabled DSU. A matching model alone is insufficient. Stop on a mismatch. Do not cross-flash another phone's firmware or change the checks to force an install.
+Check the bootloader is unlocked and ColorOS C.25 is active in slot A or B, healthy, marked successful, and has no pending OTA or merge. The [installer](../tools/ios-hyper/phone/ios-hyper-setup.sh) checks the PLZ110 model and project, the running C.25 build, the stock C.25 boot digest of the active slot, the inactive slot's boot and low-level boot chain before backing the boot up, saved backups on later installs, the image label and size, and the disabled DSU. A matching model alone is insufficient. Stop on a mismatch. Do not cross-flash another phone's firmware or change the checks to force an install.
 
-Before the **first** installation, compare the active slot's boot with the stock C.25 digest in the setup script, before allocating any space. The inactive slot may hold any older firmware; the installer accepts it as a boot image, backs it up, and replaces only that boot partition. The test phone had C.25 in B and the previous firmware in A. An existing menu changes the inactive slot's digest, so use the saved, verified original for subsequent checks.
+Before the **first** installation, the preflight reads the active slot's boot and the inactive slot's chain without allocating any space. Both `install-system.sh`'s check-only mode and `update-system.py --check-install` run `ios-hyper-setup.sh --check-boot` before creating a DSU. The active slot must be C.25. The inactive slot may have a different, older firmware set; its `xbl`, `xbl_config`, `abl`, `tz`, `hyp`, `aop`, `aop_config`, `devcfg`, `keymaster`, `qupfw`, `cpucp`, `cpucp_dtb`, `shrm`, `uefi`, `uefisecapp`, `featenabler` and related A/B chain partitions must all be present, equally sized, non-empty and consistent. XBL, XBL_CONFIG, ABL and UEFI must have valid 64-bit ELF headers. A missing, zeroed or corrupt target chain stops before any write. A complete but different chain is accepted as an older/unverified firmware set and is not copied or replaced; this is not proof that an arbitrary firmware version will boot. The test phone had C.25 in B and the previous firmware in A.
+
+```sh
+adb push tools/ios-hyper/phone/ios-hyper-setup.sh /data/local/tmp/
+adb shell "su -c 'sh /data/local/tmp/ios-hyper-setup.sh --check-boot'"
+```
+
+The first install backs up the inactive boot before replacing only that partition. An existing menu changes the inactive slot's digest, so use the saved, verified original for subsequent checks.
 
 ```sh
 adb exec-out su -c 'sha256sum /dev/block/by-name/boot_a /dev/block/by-name/boot_b'
@@ -142,6 +151,8 @@ adb shell "su -c 'cd /data/local/tmp && sh ios-hyper-setup.sh --check boot-avb.i
 
 The setup also checks that the image's loader searches the slot it will be written to. An older image that searches only `boot_a` is refused when the target is `boot_b`; rebuild the menu with the current build script.
 
+After a full readback, the installer records a digest of the menu's immutable content (the first 92 MiB and the final 4 KiB containing the AVB footer) in `menu_<slot>.sha256`; the menu's own mutable log and wish range is excluded. Switching requires this completion record, so a power loss or an interrupted `dd` cannot leave a partial menu activatable. Reinstall the menu with the current setup after upgrading from an older installer that has no record.
+
 The next command **backs up and replaces the inactive boot partition** (`boot_a` when ColorOS runs from B, `boot_b` when it runs from A) and reads it back. ColorOS's slot stays active. The local stock backup on Android is `/data/adb/ios-hyper/stock/boot_<slot>.img`, with its digest in `SHA256SUMS`. Keep your independent off-device copy.
 
 ```sh
@@ -150,7 +161,7 @@ adb shell "su -c 'cd /data/local/tmp && sh ios-hyper-setup.sh boot-avb.img $HASH
 
 ### 3. Start iOS
 
-This command **selects the menu's slot and restarts** (the slot ColorOS does not run from). Use volume down to highlight iOS and press Power once. ColorOS is the first item. Choosing it returns to the slot ColorOS ran from. To enter iOS again from ColorOS, run the switch command again.
+This command **selects the menu's slot and restarts** (the slot ColorOS does not run from). Immediately before changing the slot it runs the installer copy recorded during installation with `--check-switch`, rechecking the active C.25 slot, the inactive boot chain and the menu completion record. Use volume down to highlight iOS and press Power once. ColorOS is the first item. Choosing it returns to the slot ColorOS ran from. To enter iOS again from ColorOS, run the switch command again.
 
 ```sh
 adb shell "su -c 'sh /data/local/tmp/ios-hyper-switch.sh'"
@@ -162,7 +173,7 @@ adb shell "su -c 'sh /data/local/tmp/ios-hyper-switch.sh'"
 - **System change.** In the running ColorOS, run `python3 "$PHONE/update-system.py" "$OUT/system27.apfs"` to inspect the plan. Add `--write` only when ready to replace System. Verify with `--compare`. Keep Data starting at block 2,042,368 (4 KiB blocks). The updater reads the current extent list each time. Install the matching menu if its kernel, libraries or job list changed.
 - **Normal return.** Hold five fingers on the display together for about two seconds. When the menu reappears, select ColorOS. The kernel saves Data and logs on orderly return.
 - **Failed boot.** If the menu is reachable, choose ColorOS. Otherwise use the hardware keys to enter bootloader fastboot. On the verified unit, hold Power and Volume Up until it vibrates, release, then hold both volume keys and Power with USB disconnected. Reconnect after fastboot appears. Let `H` be the slot ColorOS ran from before the menu (`H=b` on the test phone, `H=a` when ColorOS was in A). Check the device, `fastboot getvar slot-successful:$H` and `fastboot getvar slot-unbootable:$H`. Only for the expected device with a healthy ColorOS slot, `fastboot set_active $H` followed by `fastboot reboot` returns it to ColorOS.
-- **Remove the menu.** In the running ColorOS, stage the current setup script. Run `adb shell "su -c 'sh /data/local/tmp/ios-hyper-setup.sh --check --restore'"` first. Removing `--check` restores the saved original boot of the inactive slot and verifies it. A menu slot without a saved original is refused; recover with your independent backup. The restored slot may still be unbootable. Leave ColorOS active. This operation keeps the DSU.
+- **Remove the menu.** In the running ColorOS, stage the current setup script. Run `adb shell "su -c 'sh /data/local/tmp/ios-hyper-setup.sh --check --restore'"` first. Removing `--check` restores the saved original boot of the inactive slot and verifies it. A menu slot without a saved original is refused; recover with your independent backup. After an interrupted write, a marker records the image's first 4 KiB and the verified original so restore can recover the partial menu; a different boot or a stale marker is refused. The restored slot may still be unbootable. Leave ColorOS active. This operation keeps the DSU.
 - **Remove iOS storage.** Only after verifying the active DSU is `ioshyper` and saving everything you need, the Android command `gsi_tool wipe` as root deletes that DSU, **including all iOS Data**. A wipe is never an update step.
 
 ## Implementation notes

@@ -4,7 +4,7 @@
 
 ## 从这里接手
 
-主线为 ios-color 的 `main`，保留 ios-hyper 的 Git 历史。与 `upstream/main` 已合到 `b7193c3`。在同一套构建、菜单、存储和更新机制中维护第三款设备 `fairlady`。正式开发一直以已安装系统为起点。旧的 USB 临时启动平台只为回溯特定硬件问题保留，不参与常规构建。
+主线为 ios-color 的 `main`，保留 ios-hyper 的 Git 历史。本地工作分支已合并 `upstream/main` 的 `974cc10`，其中包含两项 USB 分帧与流控修复。在同一套构建、菜单、存储和更新机制中维护第三款设备 `fairlady`。正式开发一直以已安装系统为起点。旧的 USB 临时启动平台只为回溯特定硬件问题保留，不参与常规构建。
 
 实测环境是国行 PLZ110、项目 25821、16 GB + 512 GB、ColorOS 17.0.2.301 CN01 C.25、DT 8/4、AA616、Adreno 840 v2。用户态来自 iPhone12,1 的 iOS 27.0 24A437，原生 arm64e，43 位用户地址，八核上线。其他固件、屏幕和 A/B 状态请重新调查。
 
@@ -112,3 +112,13 @@
 写入第十版并切 A。USB 仍枚举为 Apple iPhone，手电筒行为未变。Mac 的 usbmuxd 不再报 `MuxVersionInput … too small`，并记下 `device connected`，说明 12 字节版本体已经生效。但后续 mux 协议仍有问题：`MuxInterfacev2Receive expected sequence 0 got 1`（设备第一帧 v2 的序号从 1 开始，主机期望 0）、`Received 72, expected 36 bytes`（两条 mux 帧落在同一次 USB 读取里）、多次 `TCP packet with no ACK`，之后 `Failed to connect to lockdownd … kAMDTimeOutError`。`xcrun devicectl list devices` 和 `xcrun xctrace list devices` 仍不列出这台手机，Xcode 暂不可用。
 
 结论：第十版只完成了版本包长度这一步；USB 数据 / lockdownd / CoreDevice 仍未通，Xcode 暂不可用。已合入 main；后续需要修正 mux 序号与分帧。
+
+## 2027-01-03 · 安装链与主机收尾（主机验证，未写手机）
+
+- 已合入上游 USB 分帧修复，保留本机 12 字节版本应答和 fairlady 驱动接线。设备第一条 v2 帧现在从序号 0 开始、连续递增，重新握手也从 0 开始；主机 C 测试覆盖了这三项。USB 枚举、lockdownd、Finder/Xcode 的 15T 实机结果仍待单独记录。
+- BootShim 最终打包改为使用 `host.sh` 解析的编译器和 zig lld，Linux 不再调用 `xcrun`。Ubuntu 26.04 x86_64 上实际重建了 176 字节 v10 shim、核对摘要并完成 `ONLY=boot` 的启动镜像打包；完整 x86_64 从零构建仍未运行。
+- PLZ110 首次安装前检查非活动槽完整的 XBL、XBL_CONFIG、ABL、UEFI 及相关启动链分区；允许完整但版本不同的旧链，拒绝缺失、全零或不是 64 位 ELF 的核心组件。只备份 boot，不复制底层固件。
+- `install-system.sh` 的只检查模式和 `update-system.py --check-install` 在分配 DSU 前运行上述预检。
+- 菜单安装后记录不可变内容的完成摘要；菜单日志和一次性愿望所在的 92–95 MiB 范围不参与。切槽前用记录的安装器副本复核活动槽、目标启动链和完成记录。写入中断留下标记，允许凭有效备份恢复局部写入；过期标记或换了 boot 时拒绝。
+- 新 `WORK` 不再继承旧的全局身份；旧 `WORK` 只有现有启动镜像确实含有旧种子时才迁移。旧小米 `phone/.done` 缓存会把 `boot_a-vbmeta.bin` 迁移为 `boot-vbmeta.bin`。
+- 以上均为代码和主机/模拟测试结果；新安装链、A 槽启动和中断恢复尚未在真机写入或切换。

@@ -1,5 +1,38 @@
 # Changelog
 
+## OnePlus 15T · 2027-01-03
+
+- Merge upstream's USB framing fixes rather than keeping a second implementation.
+  Fairlady's 12-byte version reply and board-specific USB driver setup are retained.
+  The device's first v2 frame now carries sequence 0 (then 1, 2, ...) and a
+  reconnect restarts at 0; a host harness exercises both.
+- The final BootShim step now uses the compiler resolved by `host.sh` and zig's
+  lld on both macOS and Linux/WSL, so it no longer calls `xcrun` on Linux.
+  Ubuntu 26.04 x86_64 rebuilt the identical 176-byte v10 shim and completed
+  `ONLY=boot` with existing intermediates; a full clean x86_64 build and WSL 2
+  have not been run from scratch.
+- New `WORK` directories get their own identity seed. An older seed under
+  `private/PLZ110/config/` is migrated only into a `WORK` whose existing boot
+  image already contains that seed; a new or copied directory cannot inherit it
+  implicitly.
+- The PLZ110 installer checks the inactive slot's complete XBL, XBL_CONFIG, ABL,
+  UEFI and related boot-chain partitions before installation or switching. A
+  different, structurally complete older chain is accepted; missing, zeroed or
+  corrupt components stop before a write. Firmware is never copied.
+- The no-DSU menu preflight now runs from `install-system.sh`'s check-only mode
+  and `update-system.py --check-install` before storage is allocated.
+- A completed menu is recorded with a digest that excludes the menu's mutable
+  log/wish region. Switching requires that record and also rechecks the inactive
+  chain. An interrupted write leaves a marker that permits verified restore of
+  the saved original boot without accepting an unrelated boot.
+- Existing Xiaomi `phone` caches that only have `boot_a-vbmeta.bin` are migrated
+  to the slot-neutral `boot-vbmeta.bin` instead of failing at final packaging.
+- Block-device firmware presence is checked by `blockdev` capacity and read
+  content, not `st_size`, and the PLZ110-only preflight modes now refuse Xiaomi
+  devices before any write path could be reached.
+- ELF load segments are read in 4 KiB blocks; unaligned boundaries use at most
+  one small byte-offset read instead of pointing `bs=1` at the whole segment.
+
 ## OnePlus 15T · 2027-01-02
 
 - Host setup and the build also run on Ubuntu 26.04 with Theos' cctools
@@ -7,8 +40,9 @@
   macOS with Xcode remains supported. The verified Linux host is Ubuntu
   26.04 arm64; WSL 2 has not been run on Windows yet.
 - New builds keep the per-phone identity seed under `WORK`; an existing
-  seed under `private/PLZ110/config/` is still reused for compatibility.
-  A second phone needs its own `XDG_CONFIG_HOME`.
+  seed under `private/PLZ110/config/` is reused only by a `WORK` whose
+  existing boot image proves it already used that seed. A second phone
+  needs its own `XDG_CONFIG_HOME`.
 - The PLZ110 flow still requires ColorOS C.25, but accepts it in either
   slot. The menu goes into the inactive slot with a per-slot backup; the
   active slot's stock C.25 digest, healthy-slot and no-OTA checks, and pre-write

@@ -334,6 +334,11 @@ PLAIN=()
 FW_DIR=${FW_DIR:-$IOS_REPO/firmware/$BOARD/fw}
 if [ -n "$BOARD" ] && [ -d "$FW_DIR" ]; then
 	cp -R "$FW_DIR" "$T/fw"
+	# Use init's normal clock_rtc() on first boot too. An already
+	# calibrated Data volume keeps its own offset.
+	if [ "$BOARD" = fairlady ] && [ -s "$T/fw/rtc-offset" ]; then
+		printf 'F\t644\t0\t0\t/private/var/db/rtc-offset\t/fw/rtc-offset\n' >> "$T/etc/var.skel"
+	fi
 	# the network the radio is to join (its name, then its passphrase) is a secret, as userland/userland/build.sh
 	# treats it: left out with SHARE=1, and otherwise readable by its owner alone
 	rm -f "$T/fw/network"

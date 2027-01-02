@@ -299,6 +299,9 @@ step_boot() {
 		if [ -s "$PHONE/fw/wlan_mac.bin" ]; then
 			options="$options nw=1 nw_pk=1"
 		fi
+		if [ -s "$PHONE/fw/brhbtnv20.bin" ] && [ "${FAIRLADY_BT:-1}" = 1 ]; then
+			options="$options bt=2 bt_peri=1"
+		fi
 		if [ -f "$PHONE/gauge" ] && [ "$(cat "$PHONE/gauge")" = nfg8011b ]; then
 			options="$options gauge=1"
 		fi

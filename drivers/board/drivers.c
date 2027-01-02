@@ -212,7 +212,7 @@ hakios_drivers_init(void)
 	if (CONFIG_CAMERA_SM8850) {
 		hakios_cam8_init();  /* (popsicle) cam=5 or cam8=N: the four cameras (feature camera-sm8850; it checks the board) */
 	}
-	if (CONFIG_BT_WCN_UART) {
+	if (CONFIG_BT_WCN_UART && (!fairlady || hakios_plz_thermal_ready())) {
 		hakios_bt_uart_init();  /* boot-arg bt=1: Bluetooth UART identification, after RPMh/SPMI users */
 	}
 

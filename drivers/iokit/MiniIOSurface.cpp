@@ -1022,6 +1022,10 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 		s->kbase = (uint8_t *) s->memory->getBytesNoCopy();
 	}
 	s->values = OSDictionary::withCapacity(4);
+	/* A wrapped surface snapshots its maker's pixels below. Publish that
+	 * same seed on first import, even if the maker has already reused the
+	 * memory for the next label. Only a subsequent write changes it. */
+	s->shared()->seed = 1;
 	s->kpixels = (!memPageable && !wrapped) ? (s->kbase + PAGE_SIZE) : NULL;
 	if (wrapped != NULL) {
 		s->clientTask = current_task();
@@ -1107,7 +1111,6 @@ surfaceCreate(OSDictionary * props, IOReturn * error)
 
 	struct minisurf_shared * sh = s->shared();
 	sh->registryID = 0x100000000ULL + sid;
-	sh->seed = 1;
 	sh->valuesSeed = 1;
 	sh->pixelSizeCasting = (uint8_t) dictNumber(props, "IOSurfacePixelSizeCastingAllowed", 1);
 	sh->displayable = 1;

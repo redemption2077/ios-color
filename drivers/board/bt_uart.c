@@ -305,7 +305,11 @@ power_on(void)
 		 * The mode too (7: an LDO's high-power mode, a buck's PWM), as the iOS 16.5 port -- but not S7F's: it is the UFS's
 		 * VCCQ parent as well (the tree's qcom,vccq-parent-supply), and /private/var is on the UFS.
 		 */
-		if (!rpmh_write(address, value, strncmp(W->supplies[i], "S7F", 3) == 0 ? 2 : 3)) {
+		/* On the PLZ110, match the native Peach driver's votes. Keep
+		 * each shared buck in the mode selected by the boot firmware. */
+		bool keep_mode = strncmp(W->supplies[i], "S7F", 3) == 0 ||
+		    (hakios_board_named("fairlady") && W->supplies[i][0] == 'S');
+		if (!rpmh_write(address, value, keep_mode ? 2 : 3)) {
 			return false;
 		}
 		sleep_ms(1);
@@ -817,6 +821,10 @@ version_event(const uint8_t *event, unsigned length)
 
 	hakios_say("bt-uart: product id %#x, patch version %#x, ROM version %#x, SoC id %#x\n",
 	    little32(p), p[4] | p[5] << 8, p[6] | p[7] << 8, little32(p + 8));
+	if (hakios_board_named("fairlady") && (little32(p) != 0x21 || (p[6] | p[7] << 8) != 0x0200)) {
+		hakios_say("bt-uart: expected Brahma 2.0 on C.25, stopping\n");
+		return false;
+	}
 	return true;
 }
 
@@ -1240,16 +1248,17 @@ peri_start(uint32_t how)
 	static const uint8_t version[] = { 0x05, 0x00 }, arbitration[] = { 0x08, 0x00 }, reset[] = { 0x03, 0x00 };
 	const char *directory = W->firmware != NULL ? W->firmware : "fw";
 	uint64_t size = 0, nsize = 0;
-	const uint8_t *fw = hakios_image_file(directory, "gngperifw20.tlv", &size, NULL);
-	const uint8_t *nv = hakios_image_file(directory, "gngperinv20.bin", &nsize, NULL);
+	const char *patch = W->peri_patch != NULL ? W->peri_patch : "gngperifw20.tlv";
+	const char *config = W->peri_nvm != NULL ? W->peri_nvm : "gngperinv20.bin";
+	const uint8_t *fw = hakios_image_file(directory, patch, &size, NULL);
+	const uint8_t *nv = hakios_image_file(directory, config, &nsize, NULL);
 	static uint8_t got[260], pn[2048];
 	uint32_t g, at = 0, idx, end, length, woke = 0;
 	uint64_t quiet, ceiling;
 	uint8_t byte;
 
 	if (fw == NULL || size < 32 || size > 0x100000 || nv == NULL || nsize < 8 || nsize > sizeof(pn)) {
-		hakios_say("bt-uart: PERI: no /%s/gngperifw20.tlv and gngperinv20.bin in the RAM disks: the core runs its ROM (the Wi-Fi "
-		    "half's firmware then stops at its first vdev command, as every 16.5 run without them)\n", directory);
+		hakios_say("bt-uart: PERI: missing or invalid /%s/%s and %s\n", directory, patch, config);
 		return false;
 	}
 	g = peri_command(PERI_EDL, version, sizeof(version), got, sizeof(got), 300);
@@ -1257,12 +1266,19 @@ peri_start(uint32_t how)
 	if (g < 14) {
 		return false;
 	}
+	/* Check the companion's own reply before sending either C.25
+	 * patch. HCI's version reply comes only after this core starts. */
+	if (hakios_board_named("fairlady") && (g < 24 || got[9] != 0 || got[10] != 5 ||
+	    little32(got + 12) != 0x21 || (got[18] | got[19] << 8) != 0x200 || little32(got + 20) != 0x40210200)) {
+		hakios_say("bt-uart: unexpected C.25 PERI version, stopping\n");
+		return false;
+	}
 	if (fast_wanted && fast_source != 0 && !peri_speed()) {
 		return false;
 	}
 	g = peri_command(PERI_EDL, arbitration, sizeof(arbitration), got, sizeof(got), 300);
 	peri_say("arbitration", got, g);
-	if (!peri_send_file("gngperifw20.tlv", fw, (uint32_t)size, fw[14] == 0)) {
+	if (!peri_send_file(patch, fw, (uint32_t)size, fw[14] == 0)) {
 		return false;
 	}
 	g = peri_command(PERI_EDL, version, sizeof(version), got, sizeof(got), 300);
@@ -1299,7 +1315,7 @@ peri_start(uint32_t how)
 			idx += 12 + tag_len;
 		}
 	}
-	if (!peri_send_file("gngperinv20.bin", pn, (uint32_t)nsize, true)) {
+	if (!peri_send_file(config, pn, (uint32_t)nsize, true)) {
 		return false;
 	}
 	g = peri_command(PERI_GENERIC, reset, sizeof(reset), got, sizeof(got), 2000);
@@ -1581,7 +1597,7 @@ bt_thread(__unused void *arg, __unused wait_result_t result)
 		goto failed;
 	}
 	if ((peri & 1) != 0) {
-		if (!peri_start(peri) && line_baud != 115200) {
+		if (!peri_start(peri) && (line_baud != 115200 || hakios_board_named("fairlady"))) {
 			goto failed;
 		}
 		uart_stop_rx();

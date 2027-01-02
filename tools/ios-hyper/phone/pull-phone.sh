@@ -38,7 +38,7 @@ slot=$(adb shell getprop ro.boot.slot_suffix | tr -d '\r')
 case $slot in _a|_b) ;; *) echo "pull-phone.sh: unknown Android slot '$slot'" >&2; exit 1 ;; esac
 if [ "$DEVICE" = fairlady ]; then
 	# The C.25 GPU firmware (including ZAP) is entirely in vendor.
-	# No modem NV, credentials, private calibration or inactive slot is read.
+	# No modem NV, pairing keys or inactive slot is read.
 	mkdir -p "$OUT/vendor/firmware"
 	for f in gen80200_aqe.fw gen80200_gmu.bin gen80200_sqe.fw gen80200_zap.mbn; do
 		su_ "cat /vendor/firmware/$f" > "$OUT/vendor/firmware/$f"
@@ -56,6 +56,11 @@ if [ "$DEVICE" = fairlady ]; then
 			{ echo "pull-phone.sh: short $part" >&2; exit 1; }
 	done
 	su_ 'cat /sys/firmware/fdt' > "$OUT/sys/firmware/fdt"
+	# Capture the relation between ColorOS UTC and the free-running PMIC
+	# counter in one shell. No clock or alarm registers are set.
+	if su_ 'cat /sys/class/rtc/rtc0/name' | grep -q 'pmk8850@0:rtc@6100'; then
+		su_ 'date +%s; cat /sys/class/rtc/rtc0/since_epoch; date +%s' > "$OUT/rtc.sample"
+	fi
 	# The I2C driver name is generic. Keep only the identified gauge model.
 	if su_ 'cat /proc/devinfo/gauge' | grep -Eiq '^Device version:[[:space:]]+nfg8011b[[:space:]]*$'; then
 		printf 'nfg8011b\n' > "$OUT/gauge"
@@ -67,6 +72,17 @@ if [ "$DEVICE" = fairlady ]; then
 		su_ 'cmd wifi get-country-code' > "$OUT/wlan0.country"
 	else
 		echo "pull-phone.sh: Peach not enumerated. Turn on Wi-Fi in ColorOS and pull again to include it." >&2
+	fi
+	# The primary SoC property names Ganges even on the Brahma SKU.
+	# Read only the local controller address and its factory radio data.
+	if [ "$(su_ 'getprop persist.vendor.qcom.bluetooth.sec_soc'):$(su_ 'getprop persist.vendor.qcom.bluetooth.soc.productid')" = brahma:33 ] &&
+	   su_ 'test -s /data/vendor/bluetooth/calibration.bin'; then
+		mkdir -p "$OUT/data/vendor/bluetooth"
+		su_ 'cat /data/vendor/bluetooth/calibration.bin' > "$OUT/data/vendor/bluetooth/calibration.bin"
+		su_ 'settings get secure bluetooth_address' > "$OUT/bluetooth.address"
+		su_ 'getprop persist.vendor.service.bdroid.bdaddr' > "$OUT/bluetooth.controller"
+	else
+		echo "pull-phone.sh: no C.25 Brahma calibration. Enable Bluetooth once in ColorOS to include it." >&2
 	fi
 	[ "$(prop ro.boot.slot_suffix)" = "$slot" ] || exit 1
 	printf '%s %s %s\n' PLZ110 "$(prop ro.build.version.ota)" "$slot" > "$OUT/SOURCE.txt"

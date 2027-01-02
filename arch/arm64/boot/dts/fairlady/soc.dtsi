@@ -21,6 +21,12 @@
 	pins {
 		tlmm = <0x0f100000>;
 	};
+	rpmh {
+		cmd-db = <0x81c60000>;
+		cmd-db-size = <0x20000>;
+		rsc = <0x18920000>;
+		tcs-offset = <0xd00>;
+	};
 
 	// PMIC arbiter v8. PMIH010x is on bus 1. Each driver checks its own
 	// peripheral, channel and owner before mapping a write channel.

@@ -13,6 +13,8 @@ The 16.5 log (logs/cdg2.log) says: tag 17 "15 11 22" -> speed 0x11 -> 0, IBS off
 
 usage: python3 -I make-nvm.py FW_DIR OUT_FILE
 """
+from pathlib import Path
+import re
 import sys
 
 
@@ -27,7 +29,59 @@ def tags(buf, start, end):
         i += 12 + length
 
 
+def checked_tags(buf):
+    if len(buf) < 4 or buf[0] != 2 or int.from_bytes(buf[1:4], 'little') != len(buf) - 4:
+        sys.exit('invalid Bluetooth NVM header')
+    entries = {}
+    end = 4
+    for offset, tag, length in tags(buf, 4, len(buf)):
+        if tag in entries or not length:
+            sys.exit('duplicate or empty Bluetooth NVM tag')
+        entries[tag] = (offset + 12, length)
+        end = offset + 12 + length
+    if end != len(buf) or not entries:
+        sys.exit('incomplete Bluetooth NVM')
+    return entries
+
+
+def fairlady(pull, out):
+    """Brahma's default NVM already contains BCS tags 292/293. Only
+    add this handset's calibration. Tag 2 is in HCI byte order."""
+    def address(name):
+        value = (pull / name).read_bytes().strip()
+        if not re.fullmatch(rb'(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', value):
+            sys.exit('missing PLZ110 Bluetooth address')
+        return bytes.fromhex(value.replace(b':', b'').decode())
+
+    controller = address('bluetooth.controller')
+    if controller != address('bluetooth.address')[::-1] or len(set(controller)) == 1 or \
+            controller == bytes.fromhex('000000000002'):
+        sys.exit('PLZ110 controller and Android addresses disagree or are placeholders')
+    nvm = bytearray((pull / 'vendor/bt_firmware/image/brhbtnv20.bin').read_bytes())
+    cal = (pull / 'data/vendor/bluetooth/calibration.bin').read_bytes()
+    base, extra = checked_tags(nvm), checked_tags(cal)
+    if not {2, 17, 27, 292, 293} <= base.keys() or base[2][1] != 6 or base[17][1] < 3 or base[27][1] < 1:
+        sys.exit('unexpected C.25 Brahma NVM')
+    if extra.keys() != {227, 268, 269, 270, 271, 272, 273, 274, 275, 276, 286} or base.keys() & extra.keys():
+        sys.exit('unexpected PLZ110 radio calibration')
+    tag2, hci, sleep = (base[tag][0] for tag in (2, 17, 27))
+    nvm[tag2:tag2 + 6] = controller
+    nvm[hci] &= 0x7f
+    nvm[hci + 1] = 0  # 115200 until the UART driver selects its negotiated speed
+    nvm[sleep] &= 0xfe
+    nvm.extend(cal[4:])
+    if len(nvm) > 32768:
+        sys.exit('Bluetooth NVM exceeds the UART driver buffer')
+    nvm[1:4] = (len(nvm) - 4).to_bytes(3, 'little')
+    checked_tags(nvm)
+    with out.open('xb') as stream:
+        out.chmod(0o600)
+        stream.write(nvm)
+
+
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == '--fairlady':
+        return fairlady(Path(sys.argv[2]), Path(sys.argv[3]))
     src, out = sys.argv[1], sys.argv[2]
     nvm = bytearray(open(f'{src}/gngbtnv20.b3e', 'rb').read())
     assert nvm[0] == 2, 'not a type-2 TLV'
@@ -61,4 +115,5 @@ def main():
     print(f'{out}: {size} bytes, {(size + 242) // 243} segments')
 
 
-main()
+if __name__ == '__main__':
+    main()

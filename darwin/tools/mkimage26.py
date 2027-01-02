@@ -123,6 +123,12 @@ METAL_LEFT_OUT = ('System/Library/PrivateFrameworks/GESS.framework/', 'System/Li
                   'System/Library/PrivateFrameworks/GPUToolsReplay.framework/')
 METAL = False
 
+# The iPhone's Astronomy poster and the Weather moon card load their
+# tiled planet textures from these bundles. select-system normally omits
+# .art resources. Keep the phone assets separate from watch face bundles.
+PLANET_ART = ('System/Library/PrivateFrameworks/NanoUniverse.framework/',
+              'System/Library/PrivateFrameworks/WeatherUI.framework/')
+
 
 def pruned(rel):
     if KEEP_SETUP and rel.startswith(SETUP_FILES):
@@ -250,7 +256,8 @@ def selection(minimal):
                 rel = 'Applications/' + rel[len(rules.STAGED_APPS):]
             elif rel.startswith('private/var/'):
                 continue
-            if (KEEP_SETUP and rel.startswith(SETUP_FILES)) or rules.wanted_file(rel, os.path.getsize(full)) or rel in kept_files or \
+            if (FAIRLADY and METAL and rel.startswith(PLANET_ART) and rel.endswith('.art')) or \
+                    (KEEP_SETUP and rel.startswith(SETUP_FILES)) or rules.wanted_file(rel, os.path.getsize(full)) or rel in kept_files or \
                     (METAL and rel.endswith('.metallib') and not rel.startswith(METAL_LEFT_OUT)):
                 chosen.append((rel, full))
     for sub, prefix, skip in (('os', 'System/Cryptexes/OS/', ('System/Library/Caches/com.apple.dyld/', 'System/DriverKit/')),

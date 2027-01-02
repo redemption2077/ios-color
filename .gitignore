@@ -71,6 +71,15 @@ qemu-kernel.log
 /.venv
 /private
 # Local firmware pulls, boot images and debug traces
+bluetooth.address
+bluetooth.controller
+wlan0.permanent
+wlan0.country
+rtc.sample
+rtc-offset
+*.tlv
+*.usdz
+Precomputed IBL
 *.img
 *.img.gz
 *.im4p

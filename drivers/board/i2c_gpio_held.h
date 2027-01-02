@@ -20,7 +20,7 @@
 
 /* more bits of a pin's configuration, for a driver whose bus wants them (the SoC's strong pull-up); none otherwise */
 #ifndef I2C_GPIO_CFG_MORE
-#define I2C_GPIO_CFG_MORE       0
+#define I2C_GPIO_CFG_MORE(pin)  0
 #endif
 
 /* how long a device may hold the clock low, in looks of 5 us (for a driver whose device takes longer than most) */
@@ -45,8 +45,12 @@ i2c_gpio_half_bit(void)
 static inline void
 i2c_gpio_line(unsigned pin, bool high)
 {
-	wr(GPIO_IO(pin), 0);
-	wr(GPIO_CFG(pin), CFG_PULL_UP | I2C_GPIO_CFG_MORE | (high ? 0 : CFG_OUTPUT));
+	/* Release a high output before touching its latch. Clearing the
+	 * latch first would put a spurious START on an idle bus. */
+	if (!high) {
+		wr(GPIO_IO(pin), 0);
+	}
+	wr(GPIO_CFG(pin), CFG_PULL_UP | I2C_GPIO_CFG_MORE(pin) | (high ? 0 : CFG_OUTPUT));
 }
 
 static inline bool
@@ -161,6 +165,11 @@ i2c_gpio_take(struct i2c_gpio *bus)
 	bus->found_cfg[1] = rd(GPIO_CFG(bus->scl));
 	bus->found_io[0] = rd(GPIO_IO(bus->sda));
 	bus->found_io[1] = rd(GPIO_IO(bus->scl));
+#ifdef I2C_GPIO_CAN_TAKE
+	if (!I2C_GPIO_CAN_TAKE(bus)) {
+		return false;
+	}
+#endif
 	i2c_gpio_line(bus->sda, true);
 	i2c_gpio_line(bus->scl, true);
 	i2c_gpio_half_bit();

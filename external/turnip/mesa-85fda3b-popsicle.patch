@@ -2667,10 +2667,10 @@ index 0000000..6dabbf0
 +}
 diff --git a/src/freedreno/vulkan/tu_knl_darwin_redwood.h b/src/freedreno/vulkan/tu_knl_darwin_redwood.h
 new file mode 100644
-index 000000000..d4d7456fc
+index 000000000..7ad7f693e
 --- /dev/null
 +++ b/src/freedreno/vulkan/tu_knl_darwin_redwood.h
-@@ -0,0 +1,598 @@
+@@ -0,0 +1,604 @@
 +/*
 + * dada (Xiaomi 15, Adreno 830, iOS 26): the NativeAdreno ABI carried over the kernel's RedwoodGPU service, which speaks Linux's msm DRM
 + * interface as IOKit calls (selector = the ioctl's low byte; the structures as Linux's; a buffer's CPU mapping is the client memory of
@@ -2717,7 +2717,7 @@ index 000000000..d4d7456fc
 +   uint64_t iova, size;
 +   char metadata[NativeAdrenoAbiMetadataBytes];
 +   uint32_t metadata_bytes;
-+   bool surface;                            /* an IOSurface's import (selector 0x7e), not a GEM_NEW buffer */
++   uint32_t surface;                        /* imported IOSurface ID, zero for other buffers */
 +   bool host;                               /* the caller's own pages (RW_HOST): named in every submission, for the kernel's cache pushes */
 +   uint32_t refs;                           /* the backend's BOs on this kernel handle: RedwoodGPU gives a surface this client
 +                                             * has imported already the same handle again, and one GEM_CLOSE ends it for all */
@@ -3056,7 +3056,7 @@ index 000000000..d4d7456fc
 +         return kr;
 +      pthread_mutex_lock(&rw.lock);
 +      if (struct rw_bo *b = rw_bo_slot(req.handle, false)) {
-+         b->surface = true;
++         b->surface = id;
 +         unsigned at = 0;
 +         while (at < rw.surf_count && rw.surfs[at] != req.handle)
 +            at++;
@@ -3090,6 +3090,12 @@ index 000000000..d4d7456fc
 +      bool surface = b && b->surface;
 +      uint64_t size = b ? b->size : 0;
 +      if (b && b->surface) {
++         /* A new layer can reuse the same address after the last import.
++          * Retire the ID, preserving any newer registration at that
++          * address. The duplicate-handle case returned above. */
++         for (auto &entry : rw.surfaces)
++            if (entry.id == b->surface)
++               entry = {};
 +         for (unsigned i = 0; i < rw.surf_count; i++)
 +            if (rw.surfs[i] == (uint32_t)f->handle) {
 +               rw.surfs[i] = rw.surfs[--rw.surf_count];

@@ -17,6 +17,12 @@
       "sha256": "c6bfe2670251c9197cc17bbdb9cf1dafc85ea47fd437bdd28e427e3f65bc89ed"
     }
   },
+  "bluetooth": {
+    "brhbtfw20.tlv": "d18609dda9532c6d7834f255e78977c3cad627a56eb2424e2a83586f2433af3e",
+    "brhperifw20.tlv": "3f58b84609e776d0a56fc017302b6b9de15a084c236d975b64c0ad0d5ea86feb",
+    "brhbtnv20.bin": "f68ca2adf07ae38a40816b67b0a907366ccf179ac01d39f6568e1e6b4c27731f",
+    "brhperinv20.bin": "46235d83d572a076f676ac13fb0714be638ba7bc5dc06dcd10ae1f7ca3670135"
+  },
   "gpu": {
     "gen80200_aqe.fw": "e5c3ac2a5e2faf3a240479caf17c4c8d41a33a52786022d2cba0e4de411003a1",
     "gen80200_gmu.bin": "259c6a9f3b59333da4d99a966dc313853b571989b35022464ceb38e9aaef4e8c",

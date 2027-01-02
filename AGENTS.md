@@ -4,6 +4,8 @@ This is a fork of [melvincarroz/ios-hyper](https://github.com/melvincarroz/ios-h
 
 ## Development path
 
+Read [the installed PLZ110 handoff](Documentation/fairlady-progress.zh.md) for the tested 256 GB update, remaining display issues and the next hardware tasks. In the original workspace, `build/archive/README.md` indexes the private logs and recovery images.
+
 - Use `BOARD=fairlady bash ios-hyper-build.sh` and the existing scripts in `tools/ios-hyper/phone/`. Reuse the SM8850 drivers, Mu package, kernel patches, Darwin jobs, image builder and updater. Keep wiring, firmware checks and board quirks close to the device that needs them.
 - Start from the installed desktop milestone. Preserve the boot menu, ColorOS B, native UFS, Data boundary, eight cores, arm64e userspace, GPU composition, multitouch and thermal stop. Test related changes together when practical.
 - Prefer measurements from a matching device and the vendor kernel over another handset's settings. External fairlady trees are references. An old checkout under `upstream/` is not the base for development. Fetch the Git remote named `upstream` when comparing with ios-hyper.

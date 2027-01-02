@@ -141,6 +141,7 @@ phone(uint32_t owner)
 	copy.features |= HAKIOS_HAS_HAPTIC_PMIH010X;
 	copy.spmi.cnfg_bus1 = copy.spmi.cnfg + 0x1b000;
 	found = &copy;
+	available = copy.features;    /* the test replaced the board after feature selection */
 	spmi.core = copy.spmi.core;
 	spmi.cnfg = copy.spmi.cnfg;
 	spmi.channels = copy.spmi.channels;
@@ -280,6 +281,43 @@ set_up_only(void)
 	    ptn_model.reg[0xa0] == 0xff, "as Android's tree has the motor");
 	CHECK(played_taps == 0 && played_on == 0, "nothing moves");
 	over();
+}
+
+static void
+fairlady_motor(void)
+{
+	static struct hakios_board plz;
+
+	phone(0);
+	plz = *found;
+	plz.name = "fairlady";
+	found = &plz;
+	cfg_model.reg[0] = ptn_model.reg[0] = 1;
+	hbst_model.reg[0] = hbst_model.reg[1] = 1;
+}
+
+static void
+fairlady_setup(void)
+{
+	fairlady_motor();
+	start("haptic=3 haptic_mv=6000");
+	WAIT_FOR(logged("haptic: done"), 5000);
+	CHECK(logged("the module is set up") && logged("5882 us"), "%s", log_text);
+	CHECK((cfg_model.reg[0x5c] << 8 | cfg_model.reg[0x5d]) == 1176 && cfg_model.reg[CFG_AUTORES] == 0xd1,
+	    "the C.25 period and auto-resonance delay");
+	CHECK(tap_mv == 3600 && cfg_model.reg[0x48] == 25, "the PLZ110 limits apply even with a higher voltage requested");
+	over();
+}
+
+static void
+fairlady_no_alarm(void)
+{
+	fairlady_motor();
+	alarm_model.silent = true;
+	start("haptic=5");
+	WAIT_FOR(logged("haptic: done"), 5000);
+	CHECK(logged("temperature alarm: unavailable") && spmi.writes == 0 && !haptics_published, "%s", log_text);
+	never();
 }
 
 static void
@@ -432,6 +470,7 @@ static const struct {
 	{ "tested", tested }, { "darwin_taps", darwin_taps }, { "asked_stronger", asked_stronger }, { "darwin_vibrates", darwin_vibrates }, { "too_long", too_long },
 	{ "end_while_on", end_while_on }, { "a_short", a_short }, { "voltage_does_not_stick", voltage_does_not_stick },
 	{ "play_does_not_stop", play_does_not_stop }, { "hot_pmic", hot_pmic },
+	{ "fairlady_setup", fairlady_setup }, { "fairlady_no_alarm", fairlady_no_alarm },
 };
 
 int

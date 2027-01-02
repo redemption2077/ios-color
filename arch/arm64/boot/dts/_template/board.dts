@@ -336,5 +336,7 @@
 		// firmware = "fw-bt";          // the small image's directory with the controller's firmware (default fw)
 		// rampatch = "msbtfw11.mbn";   // the patch to its ROM, from the phone's own vendor/firmware (bt_fw=0: not sent)
 		// nvm = "msnv11.bin";          // its configuration, sent after the patch; without either the ROM runs as it is
+		// peri-patch = "brhperifw20.tlv"; // optional companion core, patched before HCI
+		// peri-nvm = "brhperinv20.bin";   // use with peri-patch, from the same board
 	// };
 };

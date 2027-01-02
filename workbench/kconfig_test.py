@@ -263,7 +263,7 @@ class Tree(unittest.TestCase):
             self.assertTrue(plz.isdisjoint(on[name]), name)
         self.assertTrue(plz | {'QCOM_UFS', 'QCOM_BUTTONS', 'QCOM_THERMAL',
                                'ADRENO_GEN8', 'IOKIT_GPU', 'BACKLIGHT', 'QCOM_GCC', 'WIFI_PEACH',
-                               'HAPTIC_PMIH010X'} <= on['fairlady'])
+                               'HAPTIC_PMIH010X', 'BT_WCN_UART', 'QCOM_RTC'} <= on['fairlady'])
         self.assertTrue({'REAR_DISPLAY', 'WIFI_WCN6750', 'TOUCH_SYNAPTICS',
                          'BATTERY_FROM_LOADER', 'MODEM_SM8850'}.isdisjoint(on['fairlady']))
         self.assertNotIn('VIRTIO_BLK', on['phone'])

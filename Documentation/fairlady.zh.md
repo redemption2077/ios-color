@@ -50,7 +50,9 @@ bash ios-hyper-build.sh
 
 提取完可以断开手机。构建会校验 IPSW 及其中三个卷的摘要，只读挂载原始卷，生成设备配置、Mu、XNU、用户态、系统卷和启动菜单。路径和变量可写入本地忽略的 `ios-hyper.conf`。更新时保留 `private/PLZ110/config/` 中的本机身份。不同设备使用不同的 `WORK`。
 
-旧提取目录缺少 `wlan0.permanent` 时，构建会保留 Wi-Fi 关闭状态。要启用它，将 `PHONE_PULL` 设为新目录，重新运行上面的提取和构建命令。Wi-Fi 地址、固件、成品镜像和实机日志均留在本地。
+提取前在 ColorOS 中打开一次蓝牙，确认日期和时间正确。脚本会读取出厂无线校准数据、控制器地址和 PMIC 时钟偏移，配对密钥留在 ColorOS。请将这些数据、固件、成品镜像和实机日志保留在本地。
+
+旧提取目录缺少 `wlan0.permanent` 或 `bluetooth.controller` 时，对应的无线功能会保持关闭。升级时将 `PHONE_PULL` 设为新目录，重新运行上面的提取和构建命令。要单独关闭蓝牙，可用 `FAIRLADY_BT=0 ONLY=boot bash ios-hyper-build.sh` 重新构建菜单，Wi-Fi 仍可独立启动。
 
 ### 增量构建
 

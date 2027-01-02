@@ -391,13 +391,13 @@ show_playing(const char *what)
 
 static bool hot_guards;                         /* the alarm is there and said "all is well" at the start */
 
-static unsigned
+static int
 hot_stage(void)
 {
 	uint8_t subtype = 0, status = 0;
 
 	if (!hot.found || spmi_read(&hot, ALARM_SUBTYPE, &subtype, 1) != NULL || spmi_read(&hot, ALARM_STATUS, &status, 1) != NULL) {
-		return 0;
+		return -1;
 	}
 	return subtype == 0x08 ? status & 0x03 : (status >> 4) & 0x07;
 }
@@ -407,7 +407,7 @@ static bool
 module_answers(void)
 {
 	uint8_t c[2] = { 0, 0 }, p[2] = { 0, 0 }, b[2] = { 0, 0 };
-	unsigned stage;
+	int stage;
 
 	find_channel(&cfg);
 	find_channel(&ptn);
@@ -421,8 +421,8 @@ module_answers(void)
 	say("haptic: the module says revision %u.%u, its pattern generator %u.%u, its boost %u.%u%s\n", c[1], c[0], p[1], p[0], b[1],
 	    b[0], c[1] == HAP530 && p[1] == HAP530 ? ": a HAP530_HV" : ": NOT THE HAP530_HV THIS DRIVER KNOWS, left alone");
 	stage = hot_stage();
-	hot_guards = hot.found && stage == 0;
-	say("haptic: the PMIC's temperature alarm: %s, stage %u\n", hot.found ? "read" : "not found", stage);
+	hot_guards = stage == 0;
+	say("haptic: the PMIC's temperature alarm: %s, stage %d\n", stage >= 0 ? "read" : "unavailable", stage);
 	if (hakios_board_named("fairlady") && (!hot_guards || c[0] != 1 || p[0] != 1 || b[1] != 1 || b[0] != 1)) {
 		say("haptic: need the C.25 revision and a clear PMIH010x temperature alarm\n");
 		return false;
@@ -474,9 +474,12 @@ healthy(const char *when)
 		give_up("a fault");
 		return false;
 	}
-	if (hot_guards && hot_stage() != 0) {
-		give_up("the PMIC is hot");
-		return false;
+	if (hot_guards) {
+		int stage = hot_stage();
+		if (stage != 0) {
+			give_up(stage < 0 ? "the PMIC temperature alarm could not be read" : "the PMIC is hot");
+			return false;
+		}
 	}
 	return true;
 }

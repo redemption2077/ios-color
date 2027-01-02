@@ -142,6 +142,56 @@ def fairlady_peach(p, out, running):
             (fw / 'wlan_country').write_bytes(cc[-2:])
 
 
+def fairlady_brahma(p, out, running, hashes):
+    # The 15T wires ttyHS0 to SE18. serial0 in /aliases is not the BT UART.
+    uart = '/soc/qcom,qupv3_3_geni_se@19c0000/qcom,qup_uart@1994000'
+    tlmm = '/soc/pinctrl@f000000'
+    pmh = '/soc/arbiter@c400000/spmi@c437000/pmh0104@9/pinctrl@8800'
+    radio = '/soc/wcn786x'
+    rsc = '/soc/rsc@18900000/drv@2'
+    active = []
+    for i, (name, bias) in enumerate((('cts', 'disable'), ('rts', 'pull-down'), ('tx', 'pull-up'), ('rx_active', 'disable'))):
+        node = tlmm + '/qupv3_se18_4uart_pins/qupv3_se18_' + name
+        if running.prop(node + '/mux', 'pins') != f'gpio{24+i}\0'.encode() or \
+                running.prop(node + '/mux', 'function') != f'qup3_se5_l{i}\0'.encode() or \
+                running.cells(node + '/config', 'drive-strength') != [2] or \
+                running.prop(node + '/config', 'bias-' + bias) is None:
+            die('unexpected C.25 Bluetooth UART pin')
+        active += running.cells(node, 'phandle')
+    if len(active) != 4 or running.cells(uart, 'pinctrl-1') != active or \
+            running.prop(uart, 'status') not in (b'ok\0', b'okay\0') or \
+            running.prop(radio, 'compatible') != b'qcom,wcn786x\0' or \
+            running.cells(radio, 'qcom,bt-reset-gpio') != running.cells(pmh, 'phandle') + [5, 0] or \
+            running.cells(radio, 'qcom,wl-reset-gpio') != running.cells(tlmm, 'phandle') + [16, 0] or \
+            running.cells(radio, 'qcom,bt-sw-ctrl-gpio') != running.cells(tlmm, 'phandle') + [18, 0] or \
+            running.cells('/reserved-memory/aop_cmd_db_region@81c60000', 'reg') != [0, 0x81c60000, 0, 0x20000] or \
+            running.cells(rsc, 'qcom,tcs-offset') != [0xd00]:
+        die('unexpected C.25 Bluetooth wiring')
+    for name, rail, regulator in (
+        ('18-aon', 'l2g-e0', 'pmh0110-g-l2'), ('12-io', 'l3g-e0', 'pmh0110-g-l3'),
+        ('-wlan-aon', 's1j-e1', 'pmh0104-s1'), ('-dig', 's2j-e1', 'pmh0104-s2'),
+        ('-aon', 's2j-e1', 'pmh0104-s2'), ('-rfa0p75', 's2j-e1', 'pmh0104-s2'),
+        ('-rfa1p8', 's8f-e0', 'pmh0110-f-s8'), ('-rfa1p25', 's7f-e0', 'pmh0110-f-s7'),
+    ):
+        resource = f'{rsc}/rpmh-regulator-{rail}'
+        ph = running.cells(f'{resource}/regulator-{regulator}', 'phandle')
+        if len(ph) != 1 or running.cells(radio, f'qcom,bt-vdd{name}-supply') != ph or \
+                running.prop(resource, 'qcom,resource-name') != rail.upper().replace('-', '_').encode() + b'\0':
+            die(f'unexpected C.25 Bluetooth supply {rail}')
+    # Both factory TLVs carry the same code as the C.25 MBN load segments.
+    fw = out / 'fw'
+    for name, digest in hashes.items():
+        src = Path(p.need('vendor/bt_firmware/image/' + name))
+        if hashlib.sha256(src.read_bytes()).hexdigest() != digest:
+            die(f'unexpected C.25 {name}')
+        if name != 'brhbtnv20.bin':
+            copy(src, fw / name)
+    for name in ('bluetooth.controller', 'bluetooth.address', 'data/vendor/bluetooth/calibration.bin'):
+        p.need(name)
+    subprocess.run([sys.executable, '-I', os.path.join(HERE, 'bt-make-nvm.py'), '--fairlady',
+                    p.root, fw / 'brhbtnv20.bin'], check=True)
+
+
 def fairlady(p, out):
     """C.25 keeps the DTB collection in vendor_boot. The running FDT
     includes Android's reservations and is only a check, never boot input."""
@@ -193,6 +243,17 @@ def fairlady(p, out):
             running.cells(action, 'linux,code') != [735] or running.cells(action, 'debounce-interval') != [32]:
         die('expected C.25 left key on GPIO 97')
     arb = '/soc/arbiter@c400000'
+    rtc = arb + '/spmi@c426000/pmk8850@0/rtc@6100'
+    if running.cells(rtc, 'reg') != [0x6100, 0x6200] or running.prop(rtc, 'reg-names') != b'rtc\0alarm\0':
+        die('unexpected C.25 RTC and alarm registers')
+    if os.path.exists(p.path('rtc.sample')):
+        sample = Path(p.need('rtc.sample')).read_text().split()
+        if len(sample) != 3 or not all(re.fullmatch('[0-9]{1,10}', s) for s in sample):
+            die('invalid ColorOS RTC sample')
+        before, counter, after = map(int, sample)
+        if not 1704067200 <= before <= after < 4102444800 or after - before > 1 or counter > before:
+            die('inconsistent ColorOS wall time or RTC sample')
+        (out / 'fw/rtc-offset').write_text(f'{before - counter}\n')
     bus1 = arb + '/spmi@c437000'
     motor = bus1 + '/qcom,pmih010x@7/qcom,hv-haptics@f000'
     if running.cells(arb, 'reg')[4:8] != [0, 0xc900000, 0, 0x400000] or \
@@ -206,18 +267,24 @@ def fairlady(p, out):
             die(f'unexpected C.25 actuator {prop}')
     if os.path.exists(p.path('wlan0.permanent')):
         fairlady_peach(p, out, running)
+    if os.path.exists(p.path('bluetooth.controller')):
+        fairlady_brahma(p, out, running, pins['bluetooth'])
     if os.path.exists(p.path('gauge')):
         bus = '/soc/qcom,qupv3_3_geni_se@19c0000/i2c@1980000'
         fg = bus + '/bq27541-battery@55'
         pins = '/soc/pinctrl@f000000/qupv3_se13_i2c_pins/qupv3_se13_i2c_'
         active = []
-        for line, gpio in (('sda', 64), ('scl', 65)):
+        for lane, (line, gpio) in enumerate((('sda', 64), ('scl', 65))):
             node = pins + line + '_active_oplus'
-            if running.prop(node + '/mux', 'pins') != f'gpio{gpio}\0'.encode():
+            if running.prop(node + '/mux', 'pins') != f'gpio{gpio}\0'.encode() or \
+                    running.prop(node + '/mux', 'function') != f'qup3_se0_l{lane}\0'.encode() or \
+                    running.cells(node + '/config', 'drive-strength') != [2] or \
+                    running.prop(node + '/config', 'bias-disable') is None:
                 die('unexpected C.25 gauge wiring')
             active += running.cells(node, 'phandle')
         if Path(p.need('gauge')).read_text().strip() != 'nfg8011b' or \
                 running.cells(fg, 'reg') != [0x55] or running.prop(fg, 'oplus,batt_nfg8011b') is None or \
+                running.prop(bus, 'status') not in (b'ok\0', b'okay\0') or \
                 running.cells(bus, 'pinctrl-0') != active or len(active) != 2 or \
                 running.cells(bus, 'qcom,clk-freq-out') != [100000] or \
                 running.prop('/aliases', 'i2c13') != bus.encode() + b'\0':

@@ -50,7 +50,9 @@ bash ios-hyper-build.sh
 
 After the pull, no connected phone is needed for builds. Keep the exports in your shell or in the ignored `ios-hyper.conf`. Use a fresh `WORK` for a different board. The build fetches pinned dependencies, generates the board tables and builds Mu, XNU, libraries, the system image and the menu. The two output images are a matched pair. Keep the identity under `private/PLZ110/config/` across updates.
 
-Older pulls without `wlan0.permanent` leave Wi-Fi off. To upgrade, set `PHONE_PULL` to a new directory and repeat the pull and build above. The Wi-Fi address, firmware, generated images and device logs are private. Keep them off GitHub.
+Before pulling, enable Bluetooth once and check that ColorOS has the correct date and time. The pull reads the factory radio calibration, controller addresses and PMIC clock offset. Pairing keys stay in ColorOS. Firmware, calibration, generated images and device logs are private. Keep them off GitHub.
+
+Older pulls without `wlan0.permanent` or `bluetooth.controller` leave the corresponding radio off. To upgrade, set `PHONE_PULL` to a new directory and repeat the pull and build above. To boot without Bluetooth, rebuild the menu with `FAIRLADY_BT=0 ONLY=boot bash ios-hyper-build.sh`. The Wi-Fi driver can start on its own.
 
 | Change | Rebuild |
 | --- | --- |

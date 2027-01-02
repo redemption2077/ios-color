@@ -18,6 +18,16 @@ if [ ! -d "$d/mesa/.git" ]; then
 fi
 patch="$root/external/turnip/mesa-85fda3b-popsicle.patch"
 if git -C "$d/mesa" diff --quiet HEAD; then git -C "$d/mesa" apply "$patch"; fi
+# The initial public build generated this one header as an untracked
+# file. Upgrade only that exact copy, preserving hand-edited checkouts.
+transport=src/freedreno/vulkan/tu_knl_darwin_redwood.h
+if [ -f "$d/mesa/$transport" ] && [ "$(git -C "$d/mesa" hash-object "$transport")" = d4d7456fcb0c2ca70c990983d4370828a91b6713 ]; then
+    git -C "$d/mesa" apply --reverse --check --exclude="$transport" "$patch"
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    git -C "$scratch" apply --no-index --include="$transport" "$patch"
+    mv "$scratch/$transport" "$d/mesa/$transport"
+fi
 git -C "$d/mesa" apply --reverse --check "$patch"
 sdk=$(xcrun --sdk iphoneos --show-sdk-path)
 cat > "$d/ios.cross" <<CROSS

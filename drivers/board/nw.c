@@ -4524,7 +4524,7 @@ hakios_peach_init(void)
 			return;
 		}
 	}
-	nw_note("nw: the peach radio on PCIe 0 (nw=%u, peach=%u, pcie=%u); its runtime is %s this kernel\n", on, peach_on, steps,
+	nw_note("nw: the peach radio on PCIe 0 (nw=%u, peach=%u, pcie=%u); optional ath12k runtime %s this kernel\n", on, peach_on, steps,
 	    nw_runtime_present() ? "in" : "NOT in");
 	nw_note("nw: host cap: nw_hostcap=%u (12g: 1 DDR range, 2 wake MSI 13, 4 platform name), nw_bw=%u, nw_a=%u, nw_wmidump=%u, "
 	    "nw_credits=%u, nw_nwifi=%u\n", nw_arg("nw_hostcap", 0), nw_arg("nw_bw", 0), nw_arg("nw_a", 0), nw_arg("nw_wmidump", 1),

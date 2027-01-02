@@ -28,10 +28,12 @@ PLZ110 (China) · 16 GB / 512 GB · ColorOS 17.0.2.301 CN01 · [Device photo](Do
 | Graphics | Adreno 840 v2, Turnip and Metal translation. The GPU scales from 222 to 726 MHz under load. |
 | Input | S3910 multitouch, tap to wake, power and volume keys, the left Action Button and haptic feedback. |
 | Wi-Fi | Join a network in Settings and browse in Safari. Internet access survives a screen lock and wake. |
+| Bluetooth | AirPods Pro paired and played audio over the Brahma controller. |
+| Battery | The NFG8011B reports charge level, current, voltage and temperature. USB power detection is read-only. |
 
-**Known issues** · Text in Settings and the Lock Screen clock can show artifacts. The Astronomy wallpaper extension crashes. The battery indicator is unreliable.
+**Known issues** · Large clock digits can show fine streaks. The iPhone 11 restore image lacks the phone model for the Action Button settings page. The button works. Battery readings still need testing across a full discharge.
 
-**Still missing** · Bluetooth, always-on display, audio, cellular, cameras and other sensors.
+**Still missing** · Always-on display, built-in audio, cellular, cameras and other sensors.
 
 ## Build from source
 

@@ -243,8 +243,15 @@ hakios_sb_cellular_init(void)
 	if (strcmp(getprogname(), "SpringBoard") != 0) {
 		return;
 	}
+	/* fairlady has no active baseband to wait for. Publish the disabled
+	 * entries as soon as SpringBoard services its main queue. Retain the
+	 * regular retry if SystemStatus isn't ready, and the modem path for
+	 * boards that have one. */
+	char board[24] = "";
+	size_t n = sizeof(board);
+	bool early = sysctlbyname("hw.board.name", board, &n, NULL, 0) == 0 && strcmp(board, "fairlady") == 0;
 	timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-	dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 10 * (int64_t)NSEC_PER_SEC), 5 * NSEC_PER_SEC,
+	dispatch_source_set_timer(timer, early ? DISPATCH_TIME_NOW : dispatch_time(DISPATCH_TIME_NOW, 10 * (int64_t)NSEC_PER_SEC), 5 * NSEC_PER_SEC,
 	    NSEC_PER_SEC);
 	dispatch_source_set_event_handler(timer, ^{
 		cellular_look();

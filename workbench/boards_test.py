@@ -395,7 +395,8 @@ class Check(Sandbox):
         boards.bluetooth_problems('bluetooth', wired, problems)
         self.assertFalse(problems)
         for key, value in (('enable_bus', 2), ('wlan_en', 24), ('wlan_en', 18), ('uart_pulls', [1, 0, 3]),
-                           ('uart_pulls', [1, 0, 3, 4]), ('clock_source', 0xb0000)):
+                           ('uart_pulls', [1, 0, 3, 4]), ('clock_source', 0xb0000),
+                           ('peri_patch', 'orphan.tlv'), ('peri_nvm', 'orphan.bin')):
             bad = dict(wired, **{key: value})
             problems = boards.Problems()
             boards.bluetooth_problems('bluetooth', bad, problems)
@@ -409,6 +410,10 @@ class Check(Sandbox):
         self.assertIn('.has_pulls = 1, .uart_pulls = { 1, 0, 3, 3 },', table)
         self.assertIn('.uart_egpio = 1,', table)
         self.assertNotIn('.enable_bus =', table)
+        companion = dict(wired, rampatch='bt.tlv', peri_patch='brhperifw20.tlv', peri_nvm='brhperinv20.bin')
+        path.write_text(original + '/ {\n' + boards.show_text({'bluetooth': companion}) + '};\n')
+        self.assertEqual(self.problems(), '')
+        self.assertIn('.peri_patch = "brhperifw20.tlv", .peri_nvm = "brhperinv20.bin"', boards.table_text(*boards.load()))
         # the second bus asks the SoC file for the version 8 arbiter's second table of owners
         path.write_text(original + '/ {\n' + boards.show_text({'bluetooth': dict(wired, enable_bus=1)}) + '};\n')
         self.assertIn('= 1 is a version 8 arbiter\'s second bus: soc.dtsi spmi { } needs channel-map and cnfg-bus1',

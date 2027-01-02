@@ -315,6 +315,7 @@ struct hakios_board {
 		/* the controller's firmware in the small image: its directory (NULL: "fw"), its patch and its configuration
 		 * (NULL: none, the controller runs its ROM) */
 		const char *firmware, *rampatch, *nvm;
+		const char *peri_patch, *peri_nvm;  /* optional companion-core files */
 	} bluetooth;
 
 	/* the speaker's two amplifiers (board: speaker { }): the I2C bus they share and what tells them apart */

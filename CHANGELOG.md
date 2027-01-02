@@ -6,6 +6,8 @@
 - The installer accepts empty `ioshyper` directories left by ColorOS after removal. It still refuses an existing DSU.
 - AA616 direct scanout at 120 Hz, Control Center brightness and load-based GPU clocks up to 726 MHz.
 - Wi-Fi with the phone's own Peach board data, the left Action Button and PMIH haptics.
+- AirPods Pro connected over the C.25 Brahma UART. The read-only fuel gauge reported charge, voltage, current and temperature.
+- Use compatible Metal formats for Astronomy and retain the planet textures in the iOS 27 System image.
 - Check the APFS permissions needed by system apps before packing the menu, including builds started under a restrictive umask.
 
 ## OnePlus 15T · 2027-01-01

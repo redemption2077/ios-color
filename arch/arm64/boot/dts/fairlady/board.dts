@@ -8,7 +8,36 @@
 	soc = "sm8850";
 	// Gen8 additionally requires the live KGSL v2 handoff and an opt-in
 	// kernel configuration.
-	features = "buttons-pmic", "gpu-gen8", "display-scan", "wifi-peach", "haptic-pmih010x";
+	features = "buttons-pmic", "gpu-gen8", "display-scan", "wifi-peach", "haptic-pmih010x", "bluetooth-wcn-uart";
+
+	// PLZ110 C.25 /soc/wcn786x. ColorOS ttyHS0 is SE18, QUP3 engine 5.
+	// The controller reports product 0x21 (Brahma). Both patches come
+	// from the same handset as the radio NVM and calibration.
+	bluetooth {
+		serial-engine = <0x01994000>;
+		wrapper = <0x019c0000>;
+		clocks = <0x233f0 0x233f4 0xa8630>;
+		clock-source = <0xa8640>;
+		vote-register = <0x52018>;
+		votes = <11 10 8 9 17>;
+		uart-pins = <24 25 26 27>;    // CTS RTS TX RX
+		uart-function = <1>;
+		uart-pulls = <0 1 3 0>;
+		uart-egpio;
+		enable-ppid = <0x98c>;        // PMH0104 GPIO5
+		enable-bus = <1>;
+		wlan-en = <16>;
+		sw-ctrl = <18>;
+		// S7F is already held for the UFS. Leave its AP vote intact.
+		supplies = "L2G_E0", "L3G_E0", "S1J_E1", "S2J_E1", "S8F_E0";
+		supply-mv = <1800 1200 892 892 1800>;
+		rf-clock = "rfclka1";
+		firmware = "fw";
+		rampatch = "brhbtfw20.tlv";
+		nvm = "brhbtnv20.bin";
+		peri-patch = "brhperifw20.tlv";
+		peri-nvm = "brhperinv20.bin";
+	};
 
 	// C.25 AA616 P-7-A0020. The slider stops at the normal max, below HBM.
 	// DCS 0x51 carries the two DBV bytes in panel order (bl-inverted-dbv).
@@ -29,6 +58,10 @@
 		pon-name = "PMK8850 PON";
 		volume-down = <0x18d>;
 		action-tlmm = <97>;            // left key, active low, 32 ms debounce
+	};
+	rtc {
+		peripheral = <0x061>;          // PMK8850 slave 0, RTC_RW at 0x6100
+		name = "the PMK8850's RTC";
 	};
 	thermal {
 		observe-only;

@@ -58,7 +58,13 @@ static vm_offset_t tlmm;
 #include "tlmm.h"
 /* (the pins' strong pull-up, 2.2 kOhm, as Android has them: there is no resistor on the board) */
 static uint32_t gauge_cfg_more = 1u << 13;
-#define I2C_GPIO_CFG_MORE       gauge_cfg_more
+#define PLZ_GAUGE_SDA           64u
+#define PLZ_GAUGE_SCL           65u
+static uint32_t plz_pin_cfg[2];
+struct i2c_gpio;
+static bool gauge_bus_idle(const struct i2c_gpio *);
+#define I2C_GPIO_CAN_TAKE(bus)  gauge_bus_idle(bus)
+#define I2C_GPIO_CFG_MORE(pin)  ((pin) == PLZ_GAUGE_SDA ? plz_pin_cfg[0] : (pin) == PLZ_GAUGE_SCL ? plz_pin_cfg[1] : gauge_cfg_more)
 #define I2C_GPIO_HELD_MOST      2000            /* (10 ms: TI's gauges hold the clock while they work) */
 #include "i2c_gpio_held.h"
 #include "fuel_gauge.h"
@@ -562,6 +568,40 @@ static uint32_t warmest = WARMEST_TOLD;
 
 #include "charge_control.h"
 
+/* The C.25 overlay dedicates both wires to SE13. Function 1 is QUP3
+ * SE0 L0/L1. Its pinctrl can retain a GPIO output-enable latch even
+ * while the engine owns the mux. Check the mux and the actual levels
+ * before changing either pin. EGPIO capability is per pin. */
+static bool
+gauge_bus_idle(const struct i2c_gpio *bus)
+{
+	if (bus->sda != PLZ_GAUGE_SDA) {
+		return true;
+	}
+	if (bus->scl != PLZ_GAUGE_SCL) {
+		return false;
+	}
+	for (unsigned i = 0; i < 2; i++) {
+		uint32_t cfg = bus->found_cfg[i], io = bus->found_io[i];
+		uint32_t mux = cfg & CFG_FUNCTION(15);
+		if (mux != 0 && mux != CFG_FUNCTION(1)) {
+			return false;
+		}
+		if (!(io & 1) || (!mux && (cfg & CFG_OUTPUT) && !(io & 2))) {
+			return false;
+		}
+		plz_pin_cfg[i] = (cfg & GPIO_EGPIO_PRESENT_BIT) ? GPIO_EGPIO_ENABLE_BIT : 0;
+	}
+	/* A full 100 kHz clock period high, with no mux change. */
+	for (unsigned i = 0; i < 2; i++) {
+		i2c_gpio_half_bit();
+		if (!i2c_gpio_level(bus->sda) || !i2c_gpio_level(bus->scl)) {
+			return false;
+		}
+	}
+	return rd(GPIO_CFG(bus->sda)) == bus->found_cfg[0] && rd(GPIO_CFG(bus->scl)) == bus->found_cfg[1];
+}
+
 /* the gauge's reading, if there is one to be believed */
 static bool
 look_at_the_gauge(struct gauge_reading *g)
@@ -926,18 +966,14 @@ hakios_soccp_battery_init(void)
 		    hakios_board()->pins.tlmm != 0x0f100000) {
 			return;
 		}
-		gauge_bus.sda = 64;
-		gauge_bus.scl = 65;
+		gauge_bus.sda = PLZ_GAUGE_SDA;
+		gauge_bus.scl = PLZ_GAUGE_SCL;
 		tlmm = ml_io_map(hakios_board()->pins.tlmm, TLMM_SIZE);
 		if (tlmm == 0) {
 			return;
 		}
-		uint32_t sda = rd(GPIO_CFG(gauge_bus.sda)), scl = rd(GPIO_CFG(gauge_bus.scl));
-		if ((sda | scl) & CFG_OUTPUT || ((sda ^ scl) & GPIO_EGPIO_PRESENT_BIT)) {
-			say("gauge: SE13 pins already driven or mismatched, leaving them alone\n");
-			return;
-		}
-		gauge_cfg_more = (sda & GPIO_EGPIO_PRESENT_BIT) ? GPIO_EGPIO_ENABLE_BIT : 0;
+		say("gauge: SE13 SDA %#x/%#x SCL %#x/%#x\n", rd(GPIO_CFG(gauge_bus.sda)), rd(GPIO_IO(gauge_bus.sda)),
+		    rd(GPIO_CFG(gauge_bus.scl)), rd(GPIO_IO(gauge_bus.scl)));
 		if (kernel_thread_start(plz_gauge_thread, NULL, &thread) == KERN_SUCCESS) {
 			thread_set_thread_name(thread, "NFG8011B");
 			thread_deallocate(thread);

@@ -150,6 +150,7 @@ BOARD_SCHEMA = {
                   'uart_pins': ([int], True), 'uart_function': (int, True), 'enable_ppid': (int, True),
                   'sw_ctrl': (int, True), 'supplies': ([str], True), 'supply_mv': ([int], True), 'rf_clock': (str, True),
                   'firmware': (str, False), 'rampatch': (str, False), 'nvm': (str, False),
+                  'peri_patch': (str, False), 'peri_nvm': (str, False),
                   'enable_bus': (int, False), 'wlan_en': (int, False), 'uart_pulls': ([int], False),
                   'uart_egpio': (bool, False)},
     'speaker': {'sda': (int, True), 'scl': (int, True), 'addresses': ([int], True), 'interrupts': ([int], True),
@@ -582,11 +583,13 @@ def bluetooth_problems(where, bt, problems):
         problems.add(where, 'supplies and rf_clock are distinct command database names, 1 to 8 characters; at most eight supplies')
     if len(bt['supplies']) != len(bt['supply_mv']) or any(not 1 <= n <= 5000 for n in bt['supply_mv']):
         problems.add(where, 'supply_mv matches supplies in order, each 1 to 5000 millivolts')
-    for key in ('firmware', 'rampatch', 'nvm'):
+    for key in ('firmware', 'rampatch', 'nvm', 'peri_patch', 'peri_nvm'):
         if key in bt and not re.fullmatch(r'[A-Za-z0-9._-]{1,63}', bt[key]):
             problems.add(where, f'{key} is a file or directory name of the small image: letters, digits, dot, dash, underscore')
     if ('nvm' in bt or 'firmware' in bt) and 'rampatch' not in bt:
         problems.add(where, 'nvm and firmware go with rampatch: the configuration is sent after the patch')
+    if ('peri_patch' in bt) != ('peri_nvm' in bt) or ('peri_patch' in bt and 'rampatch' not in bt):
+        problems.add(where, 'peri_patch and peri_nvm must be supplied together with rampatch')
     if bt.get('enable_bus', 0) not in (0, 1):
         problems.add(where, 'enable_bus is the SPMI bus of the enable GPIO\'s PMIC: 0, or 1 (a version 8 arbiter\'s second)')
     if 'wlan_en' in bt and (not 0 <= bt['wlan_en'] <= 255 or bt['wlan_en'] in pins):
@@ -1159,7 +1162,8 @@ def table_text(socs, boards):
                 out.append(f'\t\t\t.has_pulls = 1, .uart_pulls = {{ {", ".join(str(n) for n in bt["uart_pulls"])} }},')
             if bt.get('uart_egpio'):
                 out.append('\t\t\t.uart_egpio = 1,')
-            files = ', '.join(f'.{key} = {c_string(bt[key])}' for key in ('firmware', 'rampatch', 'nvm') if key in bt)
+            files = ', '.join(f'.{key} = {c_string(bt[key])}' for key in
+                              ('firmware', 'rampatch', 'nvm', 'peri_patch', 'peri_nvm') if key in bt)
             out.append((f'\t\t\t{files},\n' if files else '') + '\t\t},')
         touch = board.get('touch')
         if touch:

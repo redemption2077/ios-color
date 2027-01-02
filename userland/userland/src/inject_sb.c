@@ -428,7 +428,21 @@ battery_post_notifications(void)
 
 #define HAKIOS_GL "/hakios/lib/libhakios-gl.dylib"
 
-/* Does the window server draw with OpenGL ES? The same question, asked the same way, as opengl_es() in inject.c. */
+/* On iOS 27 the window server can draw through Metal without ever
+ * installing libhakios-gl. Match what publishAccelerator() advertises. */
+static bool
+metal_draws(void)
+{
+	io_service_t accelerator = IOServiceGetMatchingService(0, IOServiceMatching("IOAcceleratorES"));
+	if (!accelerator) return false;
+	CFTypeRef plugin = IORegistryEntryCreateCFProperty(accelerator, CFSTR("MetalPluginName"), kCFAllocatorDefault, 0);
+	bool present = plugin && CFEqual(plugin, CFSTR("HakiosMetal"));
+	if (plugin) CFRelease(plugin);
+	IOObjectRelease(accelerator);
+	return present;
+}
+
+/* Does the window server draw with OpenGL ES? */
 static bool
 gpu_draws(void)
 {
@@ -469,6 +483,12 @@ gpu_draws(void)
 static void
 plain_vibrancy(void)
 {
+	if (metal_draws()) {
+		/* Clear the previous software fallback if it survived a restart. */
+		CFPreferencesSetAppValue(CFSTR("BSUIVibrancyEffectViewDisabled"), NULL, kCFPreferencesCurrentApplication);
+		say("hakios: SpringBoard: HakiosMetal supplies vibrancy\n");
+		return;
+	}
 	if (gpu_draws()) {
 		return;
 	}
@@ -1569,6 +1589,12 @@ hakios_springboard_init(void)
 
 		if (device && class_getInstanceMethod(object_getClass(device), monitoring)) {
 			((void (*)(id, SEL, BOOL))objc_msgSend)(device, monitoring, YES);
+			if (sysctl_int("kern.hakios.battery_present") == 1) {
+				float level = ((float (*)(id, SEL))objc_msgSend)(device, sel_registerName("batteryLevel"));
+				long state = ((long (*)(id, SEL))objc_msgSend)(device, sel_registerName("batteryState"));
+				say("hakios: battery at SpringBoard startup: power source %d, UIDevice %d%% state %ld\n",
+				    battery_power_source(), level < 0 ? -1 : (int)(level * 100 + 0.5f), state);
+			}
 		}
 		watch_main_loop();
 		{

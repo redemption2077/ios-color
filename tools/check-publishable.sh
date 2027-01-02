@@ -26,7 +26,8 @@ while IFS= read -r -d '' f; do
 	esac
 	case "$f" in
 	*/rc.jobs.*|*/rc.*) ;;
-	*.bin|*.mbn|*.elf|*.efi|*.fd|*.dtb|*.metallib|*.bc|*.air|*.ipsw|*.img|*.apfs|*_fw.h|*.payload|*.im4p) say "firmware/Apple file name: $f" ;;
+	*/bluetooth.address|*/bluetooth.controller|*/wlan0.permanent|*/wlan0.country|*/rtc.sample|*/rtc-offset|*.usdz|*/Precomputed\ IBL) say "private device resource: $f" ;;
+	*.bin|*.mbn|*.tlv|*.elf|*.efi|*.fd|*.dtb|*.metallib|*.bc|*.air|*.ipsw|*.img|*.apfs|*_fw.h|*.payload|*.im4p) say "firmware/Apple file name: $f" ;;
 	esac
 	# (by its bytes: an image's payload, an identity blob, an Apple image file -- whatever the file is called)
 	case "$(head -c 4 "$f" 2> /dev/null | od -An -c | tr -d ' ')" in

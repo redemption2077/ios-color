@@ -130,6 +130,26 @@ PLANET_ART = ('System/Library/PrivateFrameworks/NanoUniverse.framework/',
               'System/Library/PrivateFrameworks/WeatherUI.framework/')
 
 
+def action_button_resources(root, donor):
+    """24A437's selector falls back to D47/D48/D93/D94 on N104.
+    The iPhone 11 IPSW includes the lighting but omits the model."""
+    bundle = 'System/Library/PrivateFrameworks/ActionButtonSelector.framework'
+    scene = 'iPhone15_Pro_NaturalTitanium_v0006-D47-D48-D93-D94.usdz'
+    local = os.path.join(root, bundle)
+    if not donor or os.path.isfile(os.path.join(local, scene)):
+        return []
+    def identity(folder):
+        with open(os.path.join(folder, 'Info.plist'), 'rb') as src:
+            info = plistlib.load(src)
+        return info['CFBundleIdentifier'], info['CFBundleVersion']
+    if identity(local) != identity(donor):
+        raise ValueError('ActionButtonSelector bundle ID or version mismatch')
+    model = os.path.join(donor, scene)
+    if not os.path.isfile(model) or os.path.islink(model):
+        raise ValueError('missing ActionButtonSelector D47 scene')
+    return [(bundle + '/' + scene, model)]
+
+
 def pruned(rel):
     if KEEP_SETUP and rel.startswith(SETUP_FILES):
         return False
@@ -233,6 +253,8 @@ def selection(minimal):
     # A launchd job is not usable without its executable. Framework-hosted daemons and large
     # /usr programs otherwise fall through the 16.5 resource-size limits and leave clients waiting.
     kept_files = set(KEPT_FILES)
+    if FAIRLADY and METAL:
+        kept_files.add('System/Library/PrivateFrameworks/ActionButtonSelector.framework/Precomputed IBL')
     if os.environ.get('METAL'):
         kept_files.update(METAL_FILES)
     jobs = os.environ.get('LAUNCHDAEMONS')
@@ -271,6 +293,8 @@ def selection(minimal):
                 rel = full[len(base) + 1:]
                 if not rel.startswith(skip):
                     chosen.append((prefix + rel, full))
+    if FAIRLADY and METAL:
+        chosen.extend(action_button_resources(ROOT, os.environ.get('FAIRLADY_ACTION_BUNDLE')))
     return chosen
 
 

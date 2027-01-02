@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "PeachStation.c"
+#include "PeachNet.h"
 
 static int failures;
 #define CHECK(c, what) do { if (!(c)) { printf("FAIL: %s: %s (%s:%d)\n", now_testing, what, __FILE__, __LINE__); failures++; } } while (0)
@@ -24,6 +25,8 @@ static PeachStation station;
 static PeachHttPeer peer;
 static uint64_t clock_us;
 static int tx_done;
+static unsigned scan_event_next, scan_commands;
+static unsigned char scan_command[172];
 static unsigned char memory[8192] __attribute__((aligned(4096)));
 static unsigned char start[2048], assoc[2048], request[600];
 static const unsigned char ap[6] = { 2, 1, 1, 1, 1, 1 };
@@ -103,7 +106,12 @@ peach_htc_send(PeachHtc *h, unsigned service, const void *bytes, size_t n)
 	unsigned id = word(c);
 
 	(void)h; (void)service;
-	if (id == 0x5003) {
+	if (id == 0x3001) {
+		CHECK(n >= 4 + sizeof(scan_command), "scan command length");
+		memcpy(scan_command, c + 4, sizeof(scan_command));
+		scan_event_next = 1;
+		scan_commands++;
+	} else if (id == 0x5003) {
 		memcpy(start, c + 4, n - 4);
 		wmi.vdev_started = 1;
 	} else if (id == 0x6005) {
@@ -132,6 +140,11 @@ int
 peach_htc_poll(PeachHtc *h)
 {
 	(void)h;
+	if (scan_event_next) {
+		uint32_t event[] = { 0x3001, (36 << 16) | 24, scan_event_next, 0, 0, wmi.scan_requestor, wmi.scan_id, 0 };
+		peach_wmi_receive(&wmi, event, sizeof(event));
+		scan_event_next = scan_event_next == 1 ? 2 : 0;
+	}
 	if (tx_done) {
 		tx_done = 0;
 		wmi.mgmt_done = 1; wmi.mgmt_status = 0; wmi.mgmt_in_flight = 0;
@@ -215,9 +228,9 @@ offered(unsigned wide)
 	CHECK(he != NULL && !!(he[9] & 4) == wide, "HE's 80 MHz offered");
 }
 
-/* one beacon heard during a scan on 5180 MHz: its elements are BODY; how many networks the scan then has */
+/* One beacon on a specific PHY during a passive scan. */
 static unsigned
-hear(const char *what, const char *body, unsigned length)
+hear(const char *what, const char *body, unsigned length, unsigned pdev, unsigned frequency)
 {
 	static union { uint32_t aligned; unsigned char b[1024]; } packet;
 	unsigned char *p = packet.b + 4, *frame = p + 72 + 4;
@@ -229,9 +242,11 @@ hear(const char *what, const char *body, unsigned length)
 	htc.ops.now_us = t_now; wmi.htc = &htc; wmi.ops.log = t_log;
 	wmi.ready = wmi.scan_active = wmi.scan_sent = wmi.channel_count = 1;
 	wmi.radio = (PeachWmiRadio){ .valid = 1, .pdev = 1, .bands = 3 };
-	wmi.channels[0].frequency = 5180;
+	wmi.dual_valid = 1;
+	wmi.dual_pdev = 2;
+	wmi.channels[0].frequency = frequency;
 	PUT(packet.b, 0x7001);
-	PUT(p, 44u << 16 | 68); PUT(p + 20, bytes); PUT(p + 48, (uint32_t)-50); PUT(p + 64, 1); PUT(p + 68, 5180);
+	PUT(p, 44u << 16 | 68); PUT(p + 20, bytes); PUT(p + 48, (uint32_t)-50); PUT(p + 64, pdev); PUT(p + 68, frequency);
 	PUT(p + 72, 17u << 16 | padded);
 	frame[0] = 0x80; memset(frame + 4, 0xff, 6); memcpy(frame + 10, ap, 6); memcpy(frame + 16, ap, 6);
 	frame[32] = 100; frame[34] = 0x11;
@@ -240,7 +255,7 @@ hear(const char *what, const char *body, unsigned length)
 	CHECK(!wmi.error, "no error of the whole radio");
 	return wmi.bss_count;
 }
-#define HEAR(what, body) hear(what, body, sizeof(body) - 1)
+#define HEAR(what, body) hear(what, body, sizeof(body) - 1, 1, 5180)
 /* a network whose beacon is odd after its name is still a network, with the elements understood until there */
 static void
 beacons(void)
@@ -255,6 +270,70 @@ beacons(void)
 	    !memcmp(b->ssid, "Test", 4) && b->dtim_period == 3, "kept, by its first name");
 	CHECK(HEAR("no name", "\5\4\0\3\0\0") == 0, "left out");
 	CHECK(HEAR("a name that does not fit", "\0\40Test") == 0, "left out");
+	const char body[] = "\0\4Test\5\4\0\3\0\0";
+	peach_wmi_init_dual = 0;
+	CHECK(hear("single MAC", body, sizeof(body) - 1, 2, 5220) == 0, "inactive second PHY");
+	peach_wmi_init_dual = 1;
+	CHECK(hear("channel 44", body, sizeof(body) - 1, 2, 5220) == 1 && b->frequency == 5220,
+	    "accept low-band results from the negotiated second PHY");
+	CHECK(hear("channel 1", body, sizeof(body) - 1, 1, 2412) == 1, "primary PHY still receives");
+	CHECK(hear("unrelated PHY", body, sizeof(body) - 1, 3, 5220) == 0, "no other PHY is accepted");
+	peach_wmi_init_dual = 0;
+}
+
+static void
+scan_with_peer(void)
+{
+	PeachWmiBss peer = { .frequency = 5220, .ssid_bytes = 4, .ssid = "Test", .seen_us = 12000000,
+	    .bssid = { 2, 0, 0, 0, 0, 1 }, .capability = 0x11, .ie_bytes = 10,
+	    .ies = { 0, 4, 'T', 'e', 's', 't', 48, 2, 1, 0 } };
+	PeachWmiBss *list = wmi.bss;
+
+	now_testing = "associated scan";
+	list[0] = peer;
+	list[0].frequency = 2462;
+	list[0].bssid[5]++;
+	CHECK(peach_scan_include_peer(list, 1, &peer, 15000000) == 2, "both bands of a shared SSID");
+	CHECK(!memcmp(list + 1, &peer, sizeof(peer)), "name, security elements and timestamp unchanged");
+	list[1].rssi = -53;
+	CHECK(peach_scan_include_peer(list, 2, &peer, 15000000) == 2 && list[1].rssi == -53, "no duplicate BSSID");
+	CHECK(!peach_scan_include_peer(list, 0, &peer, 22000000), "no stale records");
+	CHECK(!peach_scan_include_peer(list, 0, &peer, 11000000), "no future records");
+	CHECK(peach_scan_include_peer(list, PEACH_WMI_BSS_ENTRIES, &peer, 15000000) == PEACH_WMI_BSS_ENTRIES,
+	    "a full scan cannot overflow");
+	peer.ies_truncated = 1;
+	CHECK(!peach_scan_include_peer(list, 0, &peer, 15000000), "no incomplete beacon");
+}
+
+static void
+check_link(void)
+{
+	PeachLinkWatch watch = { 0 };
+	static PeachTx t;
+	uint64_t now_us = 1000000, rx_ok = 0;
+	now_testing = "range and keepalive completions";
+	CHECK(peach_link_check(&watch, &t, rx_ok, now_us, 6) == PeachLinkWait, "association");
+	CHECK(peach_link_check(&watch, &t, rx_ok, now_us + 5999999, 6) == PeachLinkWait, "idle");
+	for (unsigned n = 0; n < 6; n++) {
+		now_us += n == 0 || n == 2 || n == 3 ? 6000000 : 2000000;
+		CHECK(peach_link_check(&watch, &t, rx_ok, now_us, 6) == PeachLinkProbe, "probe is due");
+		t.next = 0;
+		unsigned slot = PEACH_TX_BUFFERS - 1;
+		t.owned[slot] = 1;
+		t.cookies[slot]++;
+		peach_link_sent(&watch, &t, now_us);
+		t.dropped++;
+		CHECK(peach_link_check(&watch, &t, rx_ok, now_us + 50, 6) == PeachLinkWait, "unrelated drop");
+		t.owned[slot] = 0;
+		if (n == 1) t.acked++;
+		else if (n == 2) rx_ok++;
+		else t.dropped++;
+		now_us += 100;
+		CHECK(peach_link_check(&watch, &t, rx_ok, now_us, 6) ==
+		    (n == 5 ? PeachLinkLost : PeachLinkWait), "only three consecutive failed probes lose the link");
+		if (n == 1 || n == 2) CHECK(!watch.misses, "ACK and accepted RX each clear misses");
+	}
+	CHECK(peach_link_check(&watch, &t, rx_ok, now_us + 90000000, 0) == PeachLinkWait, "keepalive off");
 }
 
 int
@@ -269,6 +348,12 @@ main(void)
 	/* this access point's channel is 160 MHz wide: 5490-5650, its first 80 MHz are 5490-5570 */
 	join("160 MHz with HE", wide);
 	expect(5570, 20, 20, 1); offered(1);
+	CHECK(peach_wmi_passive_scan(&wmi) == 0 && wmi.scan_done && !wmi.bss_count, "fresh empty scan replaces old list");
+	CHECK(scan_commands == 1 && wmi.vdev_up_sent && !memcmp(wmi.vdev_bssid, ap, 6), "scan preserves station");
+	CHECK((word(scan_command + 60) & 1) && word(scan_command + 28) == 110 && word(scan_command + 32) == 50 &&
+	    word(scan_command + 36) == 120 && word(scan_command + 64) == 110, "passive scan with home channel rest");
+	wmi.regulatory[0].generation++;
+	CHECK(peach_wmi_passive_scan(&wmi) == PeachWmiScanFailed && scan_commands == 1, "no stale channel map");
 	CHECK(word(assoc + 24) & 0x40000000, "160 MHz for the access point");
 	CHECK(asked(255, 35)[1] == 26 && (asked(255, 35)[9] & 8), "HE's 160 MHz offered, with its rates");
 
@@ -310,6 +395,8 @@ main(void)
 	expect(5500, 16, 16, 0); offered(0);
 
 	beacons();
+	scan_with_peer();
+	check_link();
 
 	printf(failures ? "%d failures\n" : "a join's width, HT, VHT and HE: ok\n", failures);
 	return failures != 0;

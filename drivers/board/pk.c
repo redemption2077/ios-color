@@ -53,6 +53,8 @@ static uint64_t pk_ka_sent;
 static uint64_t pk_last_tx_us;
 static uint64_t pk_last_tx_seen;
 static unsigned pk_standby_retries;
+static bool pk_watch_link;
+static bool pk_rejoining;              /* Wi-Fi worker only, from link loss through the first fresh scan */
 #include "PeachHtt.h"
 #include "PeachWmi.h"
 #include "PeachSrng.h"
@@ -2155,6 +2157,7 @@ wifi_start(void)
 /* ---- joining, leaving, recovering (pandora_wifi.c's) ---- */
 
 static int wifi_restart_mission(PeachMhiDma calibration);
+static void pk_confirm_peer(uint64_t seen_us, int rssi);
 
 static uint64_t pk_5ghz_since;          /* the last join on 5 GHz began (us); 0: none */
 
@@ -2220,6 +2223,51 @@ wifi_select_bss(const PeachControlJoinData *j)
 	return selected;
 }
 
+static void
+wifi_ready_after_recovery(void)
+{
+	wifi_net_state = PeachNetReady;
+	peach_net_status(&wifi_wmi, wifi_net_state, 0);
+	if (pk_rejoining) {
+		const struct hakios_sta_scan all = { 0 };
+
+		/* wifid usually has a scan waiting by now. The first scan from
+		 * this boot is ready, so it can complete without another sweep. */
+		pk_rejoining = false;
+		hakios_sta_hold_requests(false);
+		if (!hakios_sta_busy()) (void)hakios_sta_ask_scan(&all);
+		pk_note("link recovery ready, station requests resumed");
+	} else if (pk_arg("nw_pk_cycle", 1)) {
+		hakios_sta_cycle_power();
+	}
+}
+
+/* This firmware allows one keyed station per boot. Leaving coverage, like
+ * switching networks, retires that station without spending a crash retry. */
+static int
+wifi_release_link(bool lost)
+{
+	unsigned char mac[6];
+	int err;
+
+	memcpy(mac, wifi_wmi.mac, sizeof(mac));
+	pk_note("%s: firmware restart, RX %llu/%llu TX %llu/%llu/%llu", lost ? "link lost" : "leave/switch",
+	    wifi_rx.received, wifi_rx.discarded, wifi_tx.submitted, wifi_tx.acked, wifi_tx.dropped);
+	if (lost) {
+		wifi_net_state = PeachNetRecovering;
+		pk_5ghz_since = 0;
+		peach_net_recovering(ENETDOWN);
+	} else {
+		wifi_net_state = PeachNetReady;
+		peach_net_leave();
+	}
+	peach_rsn_clear(&wifi_rsn);
+	err = wifi_restart_mission(wifi_wlfw.calibration);
+	if (!err && memcmp(mac, wifi_wmi.mac, sizeof(mac))) return EIO;
+	if (!err && lost) wifi_ready_after_recovery();
+	return err;
+}
+
 static int
 wifi_connection_request(void)
 {
@@ -2238,7 +2286,12 @@ wifi_connection_request(void)
 			return 0;
 		}
 		if (!err) {
-			pk_note("scan heard %u networks", wifi_wmi.bss_count);
+			unsigned five = 0;
+			for (unsigned i = 0; i < wifi_wmi.bss_count; i++) {
+				if (wifi_wmi.bss[i].frequency > 4900) five++;
+			}
+			pk_note("scan heard %u networks%s (%u on 5 GHz)", wifi_wmi.bss_count,
+			    wifi_tx.bound ? " while associated" : "", five);
 			peach_net_status(&wifi_wmi, wifi_net_state, 0);
 		}
 		return err;
@@ -2248,30 +2301,8 @@ wifi_connection_request(void)
 		    wifi_request.join.security ? "WPA2-PSK" : "open");
 	}
 	if (wifi_tx.bound) {
-		/*
-		 * (12-06) a leave or a switch is asked, not a failure: it does not count against the firmware recoveries (the
-		 * 3rd Wi-Fi off/on refused every join after it, EBUSY). The core starts one vdev per firmware boot, so a leave
-		 * is a firmware restart (~10 s).
-		 */
-		static unsigned switches;
-
-		pk_note("leave/switch %u: firmware restart, RX %llu/%llu TX %llu/%llu/%llu", ++switches,
-		    wifi_rx.received, wifi_rx.discarded, wifi_tx.submitted, wifi_tx.acked, wifi_tx.dropped);
-		wifi_net_state = PeachNetReady;
-		peach_net_leave();
-		peach_rsn_clear(&wifi_rsn);
-		{
-			unsigned char mac[6];
-
-			memcpy(mac, wifi_wmi.mac, sizeof(mac));
-			err = wifi_restart_mission(wifi_wlfw.calibration);
-			if (!err && memcmp(mac, wifi_wmi.mac, sizeof(mac))) {
-				err = EIO;
-			}
-		}
-		if (err) {
-			goto clear_request;
-		}
+		err = wifi_release_link(false);
+		if (err) goto clear_request;
 	}
 	if (wifi_request.action == PeachControlLeave) {
 		pk_5ghz_since = 0;
@@ -2386,6 +2417,12 @@ wifi_connection_recover(int error)
 	}
 	pk_note("connection failed %d, on-air status %u, station/RSN/action %u/%u/%u", error, wifi_station.on_air_status,
 	    wifi_station.phase, wifi_rsn.phase, wifi_rsn.tx_action);
+	/* Disassociation or a peer disappearing with the transport intact.
+	 * An established WPA2 peer cannot be retired by the pre-key path. */
+	if (pk_watch_link && wifi_net_state == PeachNetOnline && wifi_tx.bound &&
+	    wifi_station.phase == PeachStationFailed && wifi_station.error == PeachMhiDeviceError) {
+		return wifi_release_link(true);
+	}
 	peach_rsn_clear(&wifi_rsn);
 	err = peach_station_recover_unkeyed(&wifi_station);
 	if (err) {
@@ -2494,12 +2531,8 @@ wifi_firmware_recover(int error)
 			return EIO;
 		}
 		if (!err) {
-			wifi_net_state = PeachNetReady;
-			peach_net_status(&wifi_wmi, wifi_net_state, 0);
+			wifi_ready_after_recovery();
 			pk_note("firmware recovered; en0 kept, a new join may be asked");
-			if (pk_arg("nw_pk_cycle", 1)) {
-				hakios_sta_cycle_power();       /* (12-08) iOS did not rejoin after a recovery by itself */
-			}
 			return 0;
 		}
 		pk_note("recovery bring-up failed %d in %s", err, wifi_step);
@@ -2513,12 +2546,8 @@ wifi_firmware_recover(int error)
 		wifi_mhi_failure();
 		err = wifi_restart_mission((PeachMhiDma){ 0 });
 		if (!err && memcmp(mac, wifi_wmi.mac, sizeof(mac)) == 0) {
-			wifi_net_state = PeachNetReady;
-			peach_net_status(&wifi_wmi, wifi_net_state, 0);
+			wifi_ready_after_recovery();
 			pk_note("firmware recovered via cold calibration; en0 kept, a new join may be asked");
-			if (pk_arg("nw_pk_cycle", 1)) {
-				hakios_sta_cycle_power();
-			}
 			return 0;
 		}
 		if (err) {
@@ -2535,7 +2564,8 @@ static uint32_t pk_standby_wait(bool have_cal);
 int
 hakios_pk_start(void)
 {
-	uint64_t began = wifi_now(NULL), beat = 0;
+	uint64_t began = wifi_now(NULL), beat = 0, published_us = 0;
+	PeachLinkWatch watch = { 0 };
 	int err;
 
 	if (hakios_board_named("fairlady") &&
@@ -2580,7 +2610,8 @@ hakios_pk_start(void)
 		__atomic_store_n(&peach_station_max_bw, max_bw >= 160 ? 160u : 80u, __ATOMIC_RELEASE);
 	}
 	pk_5ghz_off = pk_arg("nw_pk_5ghz", 1) == 0;
-	pk_keepalive_s = pk_arg("nw_pk_ka_s", 45);
+	pk_watch_link = hakios_board_named("fairlady");
+	pk_keepalive_s = pk_arg("nw_pk_ka_s", pk_watch_link ? 6 : 45);
 	peach_wmi_chain_mask = pk_arg("nw_pk_chains", 0);
 	peach_wmi_scan_active = pk_arg("nw_pk_active", 0) != 0;
 	peach_station_ba_enable = pk_arg("nw_pk_ba", 1) != 0;
@@ -2593,7 +2624,7 @@ hakios_pk_start(void)
 	peach_rx_accept_aggregated = pk_arg("nw_pk_rx_agg", 1) != 0;
 	/* Dual-MAC init (nw_pk_dual=1 default; awdl=1 also enables it): bd_p2.elf needs DBS/dual-MAC RF switch routing for 5G LB */
 	pk_awdl_wanted = pk_arg("awdl", 0);
-	wifi_second_boot = peach_wmi_init_dual = (pk_awdl_wanted || pk_arg("nw_pk_dual", !hakios_board_named("fairlady")) != 0) ? 1 : 0;
+	wifi_second_boot = peach_wmi_init_dual = (pk_awdl_wanted || pk_arg("nw_pk_dual", 1) != 0) ? 1 : 0;
 	if (pk_awdl_wanted) {
 		peach_wmi_vdevs = 4;
 		peach_rx_awdl = 1;
@@ -2760,8 +2791,14 @@ hakios_pk_start(void)
 		if (!err && wifi_tx.authorized) {
 			if (wifi_net_state != PeachNetOnline) {
 				wifi_net_state = PeachNetOnline;
+				/* On fairlady an authorized station has its own loss
+				 * detection. Switching to another SSID within a minute
+				 * of a good 5 GHz join is not a failed 5 GHz attempt. */
+				if (pk_watch_link) pk_5ghz_since = 0;
 				pk_last_tx_seen = wifi_tx.submitted;
 				pk_last_tx_us = wifi_now(NULL);
+				watch = (PeachLinkWatch){ 0 };
+				published_us = 0;
 				peach_net_status(&wifi_wmi, wifi_net_state, 0);
 				pk_note("connected [%llu ms]: en0 link up, DHCP next", pk_last_tx_us / 1000);
 			}
@@ -2770,10 +2807,25 @@ hakios_pk_start(void)
 				uint64_t now_us = wifi_now(NULL);
 				unsigned int ka_s = __atomic_load_n(&pk_keepalive_s, __ATOMIC_RELAXED);
 
-				if (wifi_tx.submitted != pk_last_tx_seen) {
+				unsigned check = PeachLinkWait;
+
+				if (pk_watch_link) {
+					check = peach_link_check(&watch, &wifi_tx, wifi_taken_one + wifi_taken_many, now_us, ka_s);
+					if (watch.seen_us - published_us >= 1000000) {
+						pk_confirm_peer(watch.seen_us, (int)wifi_wmi.peer_rssi);
+						published_us = watch.seen_us;
+					}
+				} else if (wifi_tx.submitted != pk_last_tx_seen) {
 					pk_last_tx_seen = wifi_tx.submitted;
 					pk_last_tx_us = now_us;
 				} else if (ka_s != 0 && now_us - pk_last_tx_us >= (uint64_t)ka_s * 1000000ull) {
+					check = PeachLinkProbe;
+				}
+				if (check == PeachLinkLost) {
+					pk_note("lost after %u failed probes, no ACK or RX for %llu ms",
+					    watch.misses, (now_us - watch.seen_us) / 1000);
+					err = wifi_release_link(true);
+				} else if (check == PeachLinkProbe) {
 					uint8_t ka[14];
 					int kerr;
 
@@ -2784,6 +2836,7 @@ hakios_pk_start(void)
 					kerr = peach_tx_send(&wifi_tx, ka, sizeof(ka), 0);
 					if (kerr == 0) {
 						pk_ka_sent++;
+						if (pk_watch_link) peach_link_sent(&watch, &wifi_tx, now_us);
 						pk_last_tx_seen = wifi_tx.submitted;
 						pk_last_tx_us = now_us;
 					} else if (kerr != PeachCeFull) {
@@ -3018,11 +3071,12 @@ static bool pk_in_standby;
 char pk_want_cc[4];
 static PeachNetRequest pk_request;
 static unsigned pk_state = PeachNetStarting, pk_scan_pending, pk_join_pending, pk_leave_pending, pk_online, pk_radio_up;
-static int pk_error, pk_join_result;
+static int pk_error, pk_join_result, pk_scan_result;
 static uint32_t pk_scan_gen, pk_join_gen, pk_leave_gen;
 static PeachWmiBss pk_bss[PEACH_WMI_BSS_ENTRIES], pk_current;
 static unsigned pk_bss_count;
 static uint64_t pk_bss_at_us;
+static unsigned pk_bss_scan_id;
 static PeachWmiScanChannel pk_channels[PEACH_WMI_SCAN_CHANNELS];
 static unsigned pk_channel_count;
 static struct { uint16_t length; uint8_t bytes[HAKIOS_NET_FRAME_MAX]; } *pk_txq;
@@ -3098,6 +3152,12 @@ pk_standby_wait(bool have_cal)
 	uint64_t deadline = wifi_now(NULL) + 15000000ull;
 	uint32_t req = 0;
 
+	/* A failed restart may sit in standby indefinitely. Release anyone
+	 * waiting for the radio so they get the actual ENETDOWN instead. */
+	if (pk_rejoining) {
+		pk_rejoining = false;
+		hakios_sta_hold_requests(false);
+	}
 	lck_mtx_lock(&pk_lock);
 	pk_in_standby = true;
 	for (;;) {
@@ -3157,6 +3217,10 @@ pk_set_link(unsigned up, unsigned voluntary)
 	if (!up) {
 		pk_tx_count = 0;
 		pk_tx_pending_length = 0;
+		if (changed) {
+			pk_bss_at_us = pk_bss_count = 0;
+			bzero(&pk_current, sizeof(pk_current));
+		}
 	}
 	lck_mtx_unlock(&pk_lock);
 	if (!changed) {
@@ -3188,14 +3252,21 @@ peach_net_status(const PeachWmi *w, unsigned state, int error)
 	if (w != NULL) {
 		pk_channel_count = w->channel_count < PEACH_WMI_SCAN_CHANNELS ? w->channel_count : PEACH_WMI_SCAN_CHANNELS;
 		memcpy(pk_channels, w->channels, pk_channel_count * sizeof(pk_channels[0]));
-		if (w->scan_finished && !w->scan_active && w->scan_done) {
+		if (w->scan_finished && !w->scan_active && w->scan_done &&
+		    (pk_bss_at_us == 0 || pk_bss_scan_id != w->scan_id)) {
+			pk_bss_scan_id = w->scan_id;
 			pk_bss_count = w->bss_count < PEACH_WMI_BSS_ENTRIES ? w->bss_count : PEACH_WMI_BSS_ENTRIES;
 			memcpy(pk_bss, w->bss, pk_bss_count * sizeof(pk_bss[0]));
 			pk_bss_at_us = wifi_now(NULL);
+			if (pk_watch_link && pk_online && !error && state == PeachNetOnline) {
+				pk_bss_count = peach_scan_include_peer(pk_bss, pk_bss_count, &pk_current, pk_bss_at_us);
+			}
 		}
 	}
 	if (scan_done) {
 		pk_scan_pending = 0;
+		pk_scan_result = error < 0 ? EIO : error;
+		if (error) pk_bss_at_us = pk_bss_count = 0;
 		pk_scan_gen++;
 	}
 	if (join_done) {
@@ -3217,6 +3288,18 @@ peach_net_status(const PeachWmi *w, unsigned state, int error)
 	} else if (state == PeachNetReady || state == PeachNetHandshake || state == PeachNetFailed || state == PeachNetRecovering) {
 		pk_set_link(0, state == PeachNetReady && error == 0);
 	}
+}
+
+/* Keep the timestamp of observed traffic, never that of a Settings query. */
+static void
+pk_confirm_peer(uint64_t seen_us, int rssi)
+{
+	lck_mtx_lock(&pk_lock);
+	if (pk_online) {
+		pk_current.seen_us = seen_us;
+		if (rssi < 0 && rssi >= -100) pk_current.rssi = rssi;
+	}
+	lck_mtx_unlock(&pk_lock);
 }
 
 void
@@ -3357,6 +3440,10 @@ void
 peach_net_stop(int error)
 {
 	peach_net_status(NULL, PeachNetFailed, error);
+	if (pk_rejoining) {
+		pk_rejoining = false;
+		hakios_sta_hold_requests(false);
+	}
 	lck_mtx_lock(&pk_lock);
 	bzero(&pk_request, sizeof(pk_request));
 	pk_radio_up = 0;
@@ -3366,6 +3453,10 @@ peach_net_stop(int error)
 void
 peach_net_recovering(int error)
 {
+	if (pk_watch_link && pk_online) {
+		pk_rejoining = true;
+		hakios_sta_hold_requests(true);
+	}
 	lck_mtx_lock(&pk_lock);
 	bzero(&pk_request, sizeof(pk_request));
 	lck_mtx_unlock(&pk_lock);
@@ -3437,8 +3528,9 @@ pk_ask(const PeachNetRequest *request, uint32_t *gen, unsigned timeout_s)
 			return ETIMEDOUT;
 		}
 	}
+	err = request->action == PeachControlScan ? pk_scan_result : 0;
 	lck_mtx_unlock(&pk_lock);
-	return 0;
+	return err;
 }
 
 static int
@@ -3471,35 +3563,21 @@ static int
 sta_scan(const struct hakios_sta_scan *what)
 {
 	uint32_t min_s = pk_arg("nw_pk_scan_s", 10);
-	PeachNetRequest r;
-	int err;
+	PeachNetRequest r = { .action = PeachControlScan };
+	bool cached;
 
 	(void)what;
-	if (!pk_radio_up) {
-		return pk_bss_count ? 0 : ENETDOWN;
-	}
-	/* joined, or a scan heard something not long ago: what it heard (a passive sweep takes the radio off its channel) */
-	if (pk_online || pk_join_pending || (pk_bss_count != 0 && wifi_now(NULL) - pk_bss_at_us < (uint64_t)min_s * 1000000)) {
-		/* only the network it is joined to is heard now: one kept from an earlier scan keeps its age, or a place left
-		 * behind would still count for the location */
-		lck_mtx_lock(&pk_lock);
-		if (pk_online) {
-			uint64_t now = wifi_now(NULL);
-
-			pk_current.seen_us = now;
-			for (unsigned k = 0; k < pk_bss_count; k++) {
-				if (memcmp(pk_bss[k].bssid, pk_current.bssid, sizeof(pk_current.bssid)) == 0) {
-					pk_bss[k].seen_us = now;
-				}
-			}
-		}
+	lck_mtx_lock(&pk_lock);
+	if (!pk_radio_up || pk_state == PeachNetRecovering || pk_state == PeachNetFailed) {
 		lck_mtx_unlock(&pk_lock);
-		return 0;
+		return ENETDOWN;
 	}
-	bzero(&r, sizeof(r));
-	r.action = PeachControlScan;
-	err = pk_ask(&r, &pk_scan_gen, 40);
-	return err == EBUSY && pk_bss_count ? 0 : err;
+	/* Coalesce requests, but never extend the life of a result by reading
+	 * it. Keep the existing single-channel policy on other boards/AWDL. */
+	cached = pk_join_pending || (pk_online && (!pk_watch_link || pk_awdl_wanted)) ||
+	    (pk_bss_at_us && wifi_now(NULL) - pk_bss_at_us < (uint64_t)min_s * 1000000);
+	lck_mtx_unlock(&pk_lock);
+	return cached ? 0 : pk_ask(&r, &pk_scan_gen, 40);
 }
 
 /* a network as the core keeps it -> as iOS's station side tells it (only whole elements) */
@@ -3537,7 +3615,10 @@ sta_heard(void (*each)(const struct hakios_sta_bss *bss, void *context), void *c
 			lck_mtx_unlock(&pk_lock);
 			break;
 		}
-		pk_bss_to_sta(&pk_bss[k], &out);
+		const PeachWmiBss *b = &pk_bss[k];
+		if (pk_watch_link && pk_online && !memcmp(b->bssid, pk_current.bssid, 6) &&
+		    pk_current.seen_us > b->seen_us) b = &pk_current;
+		pk_bss_to_sta(b, &out);
 		lck_mtx_unlock(&pk_lock);
 		each(&out, context);
 	}
@@ -3603,6 +3684,7 @@ static void
 sta_state(struct hakios_sta_state *state)
 {
 	bzero(state, sizeof(*state));
+	lck_mtx_lock(&pk_lock);
 	if (pk_online) {
 		/*
 		 * (12-06 14:05) the WHOLE network, its elements too: without its RSN element iOS took the network joined for an open
@@ -3610,7 +3692,7 @@ sta_state(struct hakios_sta_state *state)
 		 */
 		state->phase = HAKIOS_STA_JOINED;
 		pk_bss_to_sta(&pk_current, &state->bss);
-		state->bss.age_ms = 0;
+		if (!pk_watch_link) state->bss.age_ms = 0;
 		if (state->bss.rssi == 0 || state->bss.rssi < -100) {
 			state->bss.rssi = -65;
 		}
@@ -3621,6 +3703,7 @@ sta_state(struct hakios_sta_state *state)
 	} else {
 		state->phase = HAKIOS_STA_IDLE;
 	}
+	lck_mtx_unlock(&pk_lock);
 }
 
 static unsigned
@@ -3662,7 +3745,7 @@ SYSCTL_INT(_hw, OID_AUTO, hakios_wifi_power_save, CTLFLAG_RW | CTLFLAG_LOCKED,
     &pk_power_save, 0, "Peach Wi-Fi idle poll backoff (0=off, 1=on)");
 
 SYSCTL_UINT(_hw, OID_AUTO, hakios_wifi_keepalive_s, CTLFLAG_RW | CTLFLAG_LOCKED,
-    &pk_keepalive_s, 0, "Peach Wi-Fi idle L2 keepalive interval in seconds (0=off, default 45)");
+    &pk_keepalive_s, 0, "Peach Wi-Fi idle L2 keepalive interval in seconds (0=off, 6 on fairlady, otherwise 45)");
 
 static int
 sysctl_hakios_wifi_scan_active(struct sysctl_oid *oidp, __unused void *arg1, __unused int arg2, struct sysctl_req *req)

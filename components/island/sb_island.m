@@ -75,6 +75,7 @@ replace(Class cls, SEL sel, IMP mine, IMP *orig)
 static CGFloat island_x = 0, island_y = -2.0, island_scale = 1.0; /* 2026-12-26: -2.0 pt (moved down 1.0 pt from -3.0) */
 static CGFloat island_red = 0, island_green = 0, island_blue = 0, island_alpha = 1;
 static BOOL island_line_hidden = YES, island_curtain_hidden = NO;
+static BOOL fairlady;
 static CGFloat pill_width = 125.5, pill_height = 37.5, pill_y = 8.5; /* 2026-12-26: 8.5 pt (moved down 1.0 pt from 7.5) */
 static BOOL pill_hidden = NO, pill_fixed = NO;
 static BOOL island_in_captures = NO;
@@ -265,7 +266,11 @@ my_pass_layout(UIView *self, SEL cmd)
 	if (island_line_hidden && self.subviews.count == 4) {
 		UIView *line = self.subviews[1];
 
-		if (line.alpha == 1.0 && !line.userInteractionEnabled) {
+		/* SBFTouchPassThroughView also hosts the lock. Its second child
+		 * isn't necessarily the thin horizontal line after expansion. */
+		CGSize size = line.bounds.size;
+		BOOL hairline = size.height > 0 && size.height <= 4 && size.width > 4 * size.height && !line.subviews.count;
+		if (line.alpha == 1.0 && !line.userInteractionEnabled && (!fairlady || (in_island_window(self) && hairline))) {
 			line.hidden = YES;
 		}
 	}
@@ -460,7 +465,7 @@ my_container_layout(UIView *self, SEL cmd)
 
 /* ---- the padlock: an animation this IPSW has ---------------------------------------------------------------------- */
 
-static IMP orig_lock_name, orig_lock_update, orig_lock_state, orig_lock_move;
+static IMP orig_lock_name, orig_lock_update, orig_lock_state, orig_lock_move, orig_lock_layout;
 static __strong NSString *lock_asked, *lock_used;
 static char lock_state_key, lock_again_key;
 
@@ -472,7 +477,7 @@ my_lock_name(id self, SEL cmd)
 	const char *names[] = { "lock@3x-d73", "lock@2x-d73", "lock@2x-896h", "lock@2x-812h" };
 
 	lock_asked = lock_used = asked;
-	if (asked == nil || [bundle URLForResource:asked withExtension:@"ca"] != nil) {
+	if ((asked == nil && !fairlady) || (asked.length && [bundle URLForResource:asked withExtension:@"ca"] != nil)) {
 		return asked;
 	}
 	for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
@@ -537,6 +542,10 @@ my_lock_state(UIView *self, SEL cmd, long long state, BOOL animated, double spee
 	    completion);
 
 	objc_setAssociatedObject(self, &lock_state_key, @(state), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	if (fairlady && state == 1 && !animated && in_island_window(self) &&
+	    !objc_getAssociatedObject(self, &lock_again_key)) {
+		[self setNeedsLayout];
+	}
 
 	if (told < 8 && state > 0) {
 		told++;
@@ -568,10 +577,13 @@ my_lock_state(UIView *self, SEL cmd, long long state, BOOL animated, double spee
  * in any window (logged "0.0 0.0 12.0 x 17.0 in no window"), and it stays blank until a later lock or a respring.
  * When it first lands in the island's window, its state is said again (through asleep, without animation). */
 static void
-my_lock_move(UIView *self, SEL cmd)
+replay_visible_lock(UIView *self)
 {
-	((void (*)(id, SEL))orig_lock_move)(self, cmd);
-	if (self.window == nil || !in_island_window(self) || objc_getAssociatedObject(self, &lock_again_key) != nil) {
+	if (orig_lock_state == NULL || self.window == nil || !in_island_window(self) ||
+	    objc_getAssociatedObject(self, &lock_again_key) != nil) {
+		return;
+	}
+	if (fairlady && (CGRectIsEmpty(self.bounds) || CGRectIsEmpty(lock_package(self).bounds))) {
 		return;
 	}
 	long long state = [objc_getAssociatedObject(self, &lock_state_key) longLongValue];
@@ -581,7 +593,7 @@ my_lock_move(UIView *self, SEL cmd)
 		say("padlock: %p lands in the island, its state %lld%s", (__bridge void *)self, state,
 		    objc_getAssociatedObject(self, &lock_state_key) == nil ? " (never set)" : "");
 	}
-	if (state <= 0) {
+	if (state <= 0 || (fairlady && state != 1)) {
 		return;
 	}
 	objc_setAssociatedObject(self, &lock_again_key, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -590,17 +602,43 @@ my_lock_move(UIView *self, SEL cmd)
 		UIView *view = weak;
 		SEL set = sel_registerName("setState:animated:transitionSpeed:completion:");
 
-		if (view == nil || view.window == nil) {
+		if (view == nil) {
 			return;
 		}
 		long long now = [objc_getAssociatedObject(view, &lock_state_key) longLongValue];
-		if (now <= 0) {
+		if (view.window == nil || now <= 0 || (fairlady && (!in_island_window(view) ||
+		    CGRectIsEmpty(view.bounds) || CGRectIsEmpty(lock_package(view).bounds) || now != state))) {
+			if (fairlady) {
+				objc_setAssociatedObject(view, &lock_again_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+			}
 			return;
 		}
 		((BOOL (*)(id, SEL, long long, BOOL, double, id))orig_lock_state)(view, set, 0, NO, 1.0, nil);
 		((BOOL (*)(id, SEL, long long, BOOL, double, id))objc_msgSend)(view, set, now, NO, 1.0, nil);
 		say("padlock: now in the island: state %lld said again", now);
 	});
+}
+
+static void
+my_lock_move(UIView *self, SEL cmd)
+{
+	((void (*)(id, SEL))orig_lock_move)(self, cmd);
+	if (fairlady && !in_island_window(self)) {
+		objc_setAssociatedObject(self, &lock_again_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		return;
+	}
+	replay_visible_lock(self);
+}
+
+/* An island may attach while its native animation package has no size.
+ * Retry the first presentation after layout, never during a later unlock. */
+static void
+my_lock_layout(UIView *self, SEL cmd)
+{
+	((void (*)(id, SEL))orig_lock_layout)(self, cmd);
+	if ([objc_getAssociatedObject(self, &lock_state_key) longLongValue] == 1) {
+		replay_visible_lock(self);
+	}
 }
 
 /* ---- our own idle pill: a window of its own just under the island's ----------------------------------------------- */
@@ -808,6 +846,9 @@ hakios_island_init(void)
 	if (!springboard) {
 		return;                         /* (Siri: only the light) */
 	}
+	char board[24] = "";
+	size_t n = sizeof(board);
+	fairlady = sysctlbyname("hw.board.name", board, &n, NULL, 0) == 0 && strcmp(board, "fairlady") == 0;
 
 	struct {
 		const char *cls, *sel;
@@ -844,4 +885,7 @@ hakios_island_init(void)
 		}
 	}
 	say("built in (libhakios-island): %u of %u hooks made%s%s", made, count, made < count ? "; not here:" : "", missing);
+	if (fairlady && orig_lock_state && orig_lock_move) {
+		replace(objc_getClass("SBUIProudLockIconContentView"), @selector(layoutSubviews), (IMP)my_lock_layout, &orig_lock_layout);
+	}
 }

@@ -27,9 +27,9 @@ PLZ110 (China) · 16 GB / 512 GB · ColorOS 17.0.2.301 CN01 · [Device photo](Do
 | Display | AA616 at 120 Hz with direct scanout. Adjust brightness in Control Center. |
 | Graphics | Adreno 840 v2, Turnip and Metal translation. The GPU scales from 222 to 726 MHz under load. |
 | Input | S3910 multitouch, tap to wake, power and volume keys, the left Action Button and haptic feedback. |
-| Wi-Fi | Join a network in Settings and browse in Safari. Internet access survives a screen lock and wake. |
+| Wi-Fi | 2.4 and 5 GHz, including 160 MHz on channel 44. Scans work while connected. Wi-Fi stays connected through lock and wake and rejoins a saved network after hotspot loss. |
 | Bluetooth | AirPods Pro paired and played audio over the Brahma controller. |
-| Battery | The NFG8011B reports charge level, current, voltage and temperature. USB power detection is read-only. |
+| Battery | The NFG8011B reports charge level, current, voltage and temperature. The charging indicator responds to USB plug and unplug events. |
 
 **Known issues** · Large clock digits can show fine streaks. The iPhone 11 restore image lacks the phone model for the Action Button settings page. The button works. Battery readings still need testing across a full discharge.
 

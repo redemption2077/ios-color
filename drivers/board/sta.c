@@ -45,6 +45,7 @@ static bool sta_thread_made;
 static bool sta_calls;                          /* the thread is in a call of the station side's */
 static unsigned sta_reads;                      /* ... and so many others are in its state() */
 static bool sta_on;                             /* the radio's power, as last asked for */
+static bool sta_held;                           /* local radio reset, independent of the user's power switch */
 static bool asked_cycle, sta_cycling;           /* (12-08) a power cycle told to Darwin: asked, under way (power said off) */
 static uint64_t cycled_at;                      /* ... the last one's time (one a minute at most) */
 
@@ -62,18 +63,19 @@ static bool join_by_darwin;                     /* the join under way, or the la
 
 static struct hakios_sta_bss *heard;           /* by the last scan that came to an end */
 static unsigned heard_count;
+static unsigned heard_generation;
+static uint64_t heard_at;
 static struct hakios_sta_channel channels[CHANNELS_MOST];
 static unsigned channel_count;
 
 static void
-heard_one(const struct hakios_sta_bss *bss, __unused void *context)
+heard_one(const struct hakios_sta_bss *bss, void *context)
 {
-	/* (only the thread writes the list, and it reads the count without the lock) */
-	if (heard_count < HEARD_MOST) {
-		lck_mtx_lock(&sta_lock);
+	lck_mtx_lock(&sta_lock);
+	if (*(const unsigned *)context == heard_generation && heard_count < HEARD_MOST) {
 		heard[heard_count++] = *bss;
-		lck_mtx_unlock(&sta_lock);
 	}
+	lck_mtx_unlock(&sta_lock);
 }
 
 /*
@@ -103,9 +105,10 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 		const struct hakios_sta_ops *ops;
 		bool power = false, power_on = false, leave = false, do_join = false, do_rejoin = false, do_scan = false, cycle = false;
 		int error = 0;
+		unsigned generation = 0;
 
 		lck_mtx_lock(&sta_lock);
-		while (sta_ops == NULL || !(asked_power || asked_leave || asked_join || asked_scan || asked_cycle)) {
+		while (sta_ops == NULL || !(asked_power || (!sta_held && (asked_leave || asked_join || asked_scan || asked_cycle)))) {
 			if (rejoin_at != 0 && sta_ops != NULL && mach_absolute_time() >= rejoin_at) {
 				rejoin_at = 0;
 				if (standing.ssid_length != 0 && sta_on) {
@@ -147,6 +150,7 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 		} else {
 			do_scan = true;
 			scan = asked_scan_what;
+			generation = heard_generation;
 			asked_scan = false;
 		}
 		sta_calls = true;
@@ -232,8 +236,9 @@ sta_runs(__unused void *parameter, __unused wait_result_t result)
 			error = ops->scan(&scan);
 			lck_mtx_lock(&sta_lock);
 			heard_count = 0;
+			heard_at = mach_absolute_time();
 			lck_mtx_unlock(&sta_lock);
-			ops->heard(heard_one, NULL);
+			if (!error) ops->heard(heard_one, &generation);
 			hakios_apple80211_event(HAKIOS_STA_SCAN_DONE, error);
 		}
 
@@ -265,7 +270,7 @@ hakios_sta_attach(const struct hakios_sta_ops *ops)
 		 * once the radio is on), and the next station is not to act on any of that. A rejoin of the station gone is
 		 * not tried by the next either.
 		 */
-		asked_power = asked_scan = asked_join = asked_leave = asked_cycle = sta_cycling = false;
+		asked_power = asked_scan = asked_join = asked_leave = asked_cycle = sta_cycling = sta_held = false;
 		bzero(&asked_join_what, sizeof(asked_join_what));
 		rejoin_at = 0;
 		rejoining = false;
@@ -309,15 +314,29 @@ hakios_sta_attach(const struct hakios_sta_ops *ops)
 	hakios_apple80211_event(HAKIOS_STA_POWER, 1);
 }
 
+/* The LINK_CHANGED notification can make wifid ask for a scan immediately.
+ * Keep those requests on the normal single-worker queue until the radio
+ * is ready. A real power-off still takes precedence and cancels them. */
+void
+hakios_sta_hold_requests(bool hold)
+{
+	lck_mtx_lock(&sta_lock);
+	sta_held = hold && sta_ops != NULL;
+	lck_mtx_unlock(&sta_lock);
+	if (!hold) thread_wakeup((event_t)&sta_ops);
+}
+
 void
 hakios_sta_lost(int error)
 {
-	hakios_apple80211_event(HAKIOS_STA_LINK, error != 0 ? error : ECONNRESET);
 	lck_mtx_lock(&sta_lock);
+	heard_count = 0;
+	heard_generation++;
 	if (sta_ops != NULL) {
 		rejoin_later();
 	}
 	lck_mtx_unlock(&sta_lock);
+	hakios_apple80211_event(HAKIOS_STA_LINK, error != 0 ? error : ECONNRESET);
 	thread_wakeup((event_t)&sta_ops);
 }
 
@@ -377,6 +396,10 @@ hakios_sta_ask_power(bool on)
 	asked_power_on = on;
 	if (!on) {
 		asked_scan = asked_join = asked_leave = false;
+		bzero(&asked_join_what, sizeof(asked_join_what));
+		rejoining = false;
+		heard_count = 0;
+		heard_generation++;
 		rejoin_at = 0;
 	}
 	lck_mtx_unlock(&sta_lock);
@@ -484,7 +507,12 @@ hakios_sta_heard(unsigned index, struct hakios_sta_bss *bss)
 
 	lck_mtx_lock(&sta_lock);
 	if ((there = index < heard_count)) {
+		uint64_t ns, age;
 		*bss = heard[index];
+		/* Apple80211 turns age back into a timestamp at read time. */
+		absolutetime_to_nanoseconds(mach_absolute_time() - heard_at, &ns);
+		age = ns / NSEC_PER_MSEC + bss->age_ms;
+		bss->age_ms = age > UINT32_MAX ? UINT32_MAX : (uint32_t)age;
 	}
 	lck_mtx_unlock(&sta_lock);
 	return there;

@@ -68,6 +68,7 @@ static bool gauge_bus_idle(const struct i2c_gpio *);
 #define I2C_GPIO_HELD_MOST      2000            /* (10 ms: TI's gauges hold the clock while they work) */
 #include "i2c_gpio_held.h"
 #include "fuel_gauge.h"
+#include "plug_watch_core.h"
 #include "charge_policy.h"              /* CHARGER_* */
 
 #define SOCCP_SMEM              0x81d00000u     /* qcom,smem of this SoC: where, how long */
@@ -93,6 +94,7 @@ static bool gauge_bus_idle(const struct i2c_gpio *);
 #define BATTERY_GET             0x30
 #define USB_GET                 0x32
 #define ROUND_SECONDS           10
+#define PLZ_USBIN_MS            250
 #define ANSWER_MS               1000
 
 #define MCA_READ                1               /* the opcodes */
@@ -668,14 +670,19 @@ plz_gauge_thread(__unused void *parameter, __unused wait_result_t result)
 {
 	extern int hakios_plz_usbin(void);
 	extern bool hakios_plz_thermal_ready(void);
+	struct plug_watch watch;
 	unsigned missed = 0;
-	int previous = -1, plugged = -1;
+	int previous = -1, plugged = -1, cable = -1;
 
+	plug_watch_reset(&watch);
+	if (hakios_plz_thermal_ready()) cable = hakios_plz_usbin();
 	while (missed < 3 && hakios_plz_thermal_ready()) {
 		struct gauge_reading g = { 0 };
 		struct hakios_battery_state b = { .size = sizeof(b) };
+		/* A failed observer read is not a cable removal. */
+		if (cable >= 0) plug_watch_round(&watch, cable);
+		else cable = watch.online;
 		if (look_at_the_gauge(&g)) {
-			int cable = hakios_plz_usbin();
 			missed = 0;
 			gauge_values(&b, &g);
 			b.external = cable > 0 || (cable < 0 && g.ma > 20);
@@ -691,7 +698,22 @@ plz_gauge_thread(__unused void *parameter, __unused wait_result_t result)
 		} else {
 			missed++;
 		}
-		delay_for_interval(ROUND_SECONDS, NSEC_PER_SEC);
+		/* Keep SE13 idle between full readings. Only the read-only USBIN
+		 * observer runs at 4 Hz. On an edge, sample immediately and again
+		 * as the current settles, using the shared battery schedule. */
+		for (unsigned waited = 0; missed < 3 && waited < ROUND_SECONDS * 1000; waited += PLZ_USBIN_MS) {
+			uint64_t ns;
+
+			delay_for_interval(PLZ_USBIN_MS, NSEC_PER_MSEC);
+			if (!hakios_plz_thermal_ready()) return;
+			cable = hakios_plz_usbin();
+			absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+			if ((watch.online < 0 && cable >= 0) ||
+			    plug_watch_look(&watch, cable, ns / NSEC_PER_MSEC) ||
+			    plug_watch_due(&watch, ns / NSEC_PER_MSEC)) {
+				break;
+			}
+		}
 	}
 }
 

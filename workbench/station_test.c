@@ -53,6 +53,7 @@ static char calls[512];
 static pthread_mutex_t calls_lock = PTHREAD_MUTEX_INITIALIZER;
 static volatile enum hakios_sta_phase phase = HAKIOS_STA_IDLE;
 static volatile int join_error;
+static volatile int scan_error;
 static volatile unsigned join_takes_ms;          /* a join that takes a while */
 static volatile unsigned networks = 3, radio_channels = 20;
 static struct hakios_sta_join joined_with;
@@ -86,7 +87,7 @@ radio_scan(const struct hakios_sta_scan *what)
 	call("scan ");
 	usleep(scan_takes_ms * 1000);
 	scan_returned = true;
-	return 0;
+	return scan_error;
 }
 
 static int radio_leave(void) { call("leave "); phase = HAKIOS_STA_IDLE; return 0; }
@@ -227,6 +228,47 @@ scan(void)
 	CHECK(hakios_sta_heard(2, &bss) && memcmp(bss.ssid, "net2", 4) == 0 && !hakios_sta_heard(3, &bss), "three networks, by index");
 }
 
+static void
+stale_scan(void)
+{
+	struct hakios_sta_scan what = { 0 };
+	struct hakios_sta_bss bss;
+
+	scan();
+	usleep(30000);
+	CHECK(hakios_sta_heard(0, &bss) && bss.age_ms >= 20, "reading again does not refresh timestamps");
+	scan_error = EAGAIN;
+	CHECK(!hakios_sta_ask_scan(&what), "request a failing scan");
+	WAIT_FOR(had(HAKIOS_STA_SCAN_DONE, EAGAIN), 3000);
+	CHECK(had(HAKIOS_STA_SCAN_DONE, EAGAIN) && !hakios_sta_heard(0, &bss), "error discards previous list");
+	scan_error = 0;
+	CHECK(!hakios_sta_ask_scan(&what), "request a fresh scan");
+	WAIT_FOR(hakios_sta_heard(0, &bss), 3000);
+	CHECK(hakios_sta_heard(0, &bss), "fresh list");
+	hakios_sta_lost(ENETDOWN);
+	CHECK(!hakios_sta_heard(0, &bss), "link loss invalidates scan results");
+}
+
+static void
+lost_during_scan(void)
+{
+	struct hakios_sta_scan what = { 0 };
+	struct hakios_sta_bss bss;
+
+	hakios_sta_attach(&radio);
+	scan_takes_ms = 100;
+	CHECK(!hakios_sta_ask_scan(&what), "scan started");
+	WAIT_FOR(called("scan "), 3000);
+	CHECK(called("scan ") && !scan_returned, "scan in flight");
+	hakios_sta_lost(ENETDOWN);
+	WAIT_FOR(had(HAKIOS_STA_SCAN_DONE, 0), 3000);
+	CHECK(scan_returned && !hakios_sta_heard(0, &bss), "late results cannot repopulate the old list");
+	CHECK(!hakios_sta_ask_scan(&what), "scan after loss");
+	WAIT_FOR(hakios_sta_heard(0, &bss), 3000);
+	CHECK(hakios_sta_heard(0, &bss), "new scan can publish");
+	CHECK(!hakios_sta_ask_power(false) && !hakios_sta_heard(0, &bss), "power off clears the list");
+}
+
 /* a radio that hears more than the list has room for: the list keeps what fits */
 static void
 too_many_heard(void)
@@ -309,6 +351,47 @@ lost(void)
 	hakios_sta_attach(&radio);
 	hakios_sta_lost(0);
 	CHECK(had(HAKIOS_STA_LINK, ECONNRESET), "lost: a reset connection");
+}
+
+/* A link loss wakes wifid before the station can accept another request.
+ * Its scan storm and the new join must survive without a power cycle. */
+static void
+recover_while_on(void)
+{
+	struct hakios_sta_scan all = { 0 };
+	struct hakios_sta_join old = network("old"), home = network("home");
+
+	hakios_sta_attach(&radio);
+	hakios_sta_hold_requests(true);
+	hakios_sta_lost(ENETDOWN);
+	for (unsigned n = 0; n < 18; n++) {
+		CHECK(!hakios_sta_ask_scan(&all), "scan %u", n);
+		if (n < 2) CHECK(!hakios_sta_ask_leave() && !hakios_sta_ask_join(n ? &home : &old), "retry %u", n);
+	}
+	usleep(50000);
+	CHECK(hakios_sta_powered() && hakios_sta_busy() && !calls[0], "wait, without reporting Wi-Fi off");
+	hakios_sta_hold_requests(false);
+	WAIT_FOR(had(HAKIOS_STA_SCAN_DONE, 0), 3000);
+	CHECK(!strcmp(calls, "join:home scan "), "latest join, one scan: %s", calls);
+	CHECK(had(HAKIOS_STA_LINK, ENETDOWN) && had(HAKIOS_STA_LINK, 1) && !had(HAKIOS_STA_POWER, 0),
+	    "link down and back, power unchanged");
+}
+
+static void
+off_during_recovery(void)
+{
+	struct hakios_sta_scan all = { 0 };
+	struct hakios_sta_join home = network("home");
+
+	hakios_sta_attach(&radio);
+	hakios_sta_hold_requests(true);
+	hakios_sta_lost(ENETDOWN);
+	CHECK(!hakios_sta_ask_scan(&all) && !hakios_sta_ask_join(&home), "pending requests");
+	CHECK(!hakios_sta_ask_power(false), "power off");
+	WAIT_FOR(had(HAKIOS_STA_POWER, 0), 3000);
+	hakios_sta_hold_requests(false);
+	usleep(50000);
+	CHECK(!hakios_sta_powered() && !hakios_sta_busy() && !strcmp(calls, "off "), "real power-off wins: %s", calls);
 }
 
 /* the standing network lost by itself is joined again, 2 s later; while that fails, again 2 s after each try */
@@ -515,8 +598,10 @@ main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(void); } scenarios[] = {
 		{ "scan", scan }, { "too_many_heard", too_many_heard }, { "too_many_channels", too_many_channels },
+		{ "stale_scan", stale_scan }, { "lost_during_scan", lost_during_scan },
 		{ "join_and_leave", join_and_leave }, { "standing_network", standing_network }, { "wrong_passphrase", wrong_passphrase },
 		{ "lost", lost }, { "lost_and_joined_again", lost_and_joined_again },
+		{ "recover_while_on", recover_while_on }, { "off_during_recovery", off_during_recovery },
 		{ "lost_without_a_standing_network", lost_without_a_standing_network }, { "radio_goes", radio_goes }, { "off_while_joined", off_while_joined }, { "power_refused", power_refused },
 		{ "another_standing_network", another_standing_network }, { "goes_during_a_call", goes_during_a_call }, { "address", address },
 		{ "rejoin_survives_detach", rejoin_survives_detach }, { "standing_set_with_its_join", standing_set_with_its_join },

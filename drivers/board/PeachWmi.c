@@ -1140,12 +1140,17 @@ static int create_scan_vdev(PeachWmi *w)
 static int run_scan(PeachWmi *w, unsigned active)
 {
     PeachWmiRegDomain *r = &w->regulatory[w->radio.phy];
+    /* For a background scan reuse the channels accepted at association.
+     * Do not reprogram the channel list under a running keyed vdev. */
+    unsigned background = w->vdev_up_sent;
+    if (background && (!w->channel_count || w->vdev_reg_generation != r->generation))
+        return PeachWmiScanFailed;
     unsigned saved_active = peach_wmi_scan_active;
     peach_wmi_scan_active = active;
     w->scan_done = w->scan_finished = 0;
     w->chan_info_count = 0;
     w->scan_reg_generation = r->generation;
-    int err = configure_scan_channels(w);
+    int err = background ? 0 : configure_scan_channels(w);
     if (!err) err = create_scan_vdev(w);
     peach_wmi_scan_active = saved_active;
     if (err) return err;
@@ -1161,8 +1166,14 @@ static int run_scan(PeachWmi *w, unsigned active)
     /* Passive dwell 220 ms covers two 102.4 ms beacon intervals (issue #32).
      * Always keep passive scan (WCN7880 firmware hangs on pre-assoc probe TX in PeachWmi). */
     (void)active;
-    const unsigned dwell = 220;
+    const unsigned dwell = background ? 110 : 220;
     p32(p + 24, dwell); p32(p + 28, dwell);
+    if (background) {
+        /* WMI_START_SCAN_CMD: return to the home channel between passive
+         * dwells. One beacon interval off-channel, with time for data. */
+        p32(p + 32, 50); p32(p + 36, 120); /* min/max rest */
+        p32(p + 64, dwell);               /* burst duration */
+    }
     p32(p + 48, 25); p32(p + 52, 15000);
     p32(p + 60, 0x21 | 0x10);
     /* PASSIVE + FILTER_PROBE_REQ + CHAN_STAT_EVENT (record per-channel RF counters every scan) */

@@ -100,15 +100,15 @@
 
 ## 第九版真机结果（2027-01-02）
 
-正式写入 boot_a 并切 A。机主反馈**手电筒正常**；USB 插 Mac 时出现授权提示。Mac 侧 `ioreg` 看到 Apple 的 iPhone（VID `0x05AC`、PID `0x12A8`，USB 2.0 480 Mbps），说明 DWC3 与 Apple USB Mode 1 工作。**Xcode 27.3 还不能使用这台手机**：`xcrun devicectl list devices` 只列出原有已配对设备/模拟器，`xcrun xctrace list devices` 也没有它；Mac 的 usbmuxd 日志给出原因：`MuxVersionInput version packet from … too small`。设备端 `hakios-usbmuxd` 的版本体只有 8 字节（major、minor），而主机读取的 `version_header` 是 12 字节（major、minor、padding）：首次握手应为 8 字节帧头 + 12 字节版本 = 20 字节，实际只有 16。已把 `MUX_VER_LEN` 改为 12 并在应答里补零 padding，首次应答仍用短头（主机此时尚未读到版本）；主机读到 v2 后发的 16 字节头 setup/TCP 帧由现有解析处理。待机主回到 ColorOS B 后取本次日志确认 `torch:`/`usb:` 行，再写第十版上机验证 Xcode。
+正式写入 boot_a 并切 A。机主反馈**手电筒正常**；USB 插 Mac 时出现授权提示。Mac 侧 `ioreg` 看到 Apple 的 iPhone（VID `0x05AC`、PID `0x12A8`，USB 2.0 480 Mbps），说明 DWC3 与 Apple USB Mode 1 工作；09 的运行日志确认 `torch:` 驱动通道和开关灯正常、运行末模块读回 dark，`hakios-usbmuxd` 已打开 `/dev/hakios-usbmux` 并完成 `v2.8 -> ack v2.0` 握手。**Xcode 27.3 还不能使用这台手机**：`xcrun devicectl list devices` 只列出原有已配对设备/模拟器，`xcrun xctrace list devices` 也没有它；Mac 的 usbmuxd 日志给出原因：`MuxVersionInput version packet from … too small`。设备端 `hakios-usbmuxd` 的版本体只有 8 字节（major、minor），而主机读取的 `version_header` 是 12 字节（major、minor、padding）：首次握手应为 8 字节帧头 + 12 字节版本 = 20 字节，实际只有 16。后续第十版尝试修正版本应答长度，结果见下。
 
 ## 第十版候选 · usbmux 版本应答（本地；真机结果见下）
 
 - `components/usb/hakios_usbmuxd.c`：`MUX_VER_LEN` 8 → 12，版本应答写 major、minor、padding 三个 uint32；撤回此前“强制 2.x 帧头”的尝试（首次握手主机按 8 字节头读）。
-- 候选 `W/simple3/out`（摘要见本机归档）：`system27.apfs` 未变。root.apfs 内 `/bin/hakios-usbmuxd` 与第九版二进制不同；启动行仍 `torch=3`、`usb_apple=1`。未上机。
+- 候选 `W/simple3/out`（摘要见本机归档）：`system27.apfs` 未变。root.apfs 内 `/bin/hakios-usbmuxd` 与第九版二进制不同；启动行仍 `torch=3`、`usb_apple=1`。随后上机，结果见下。
 
 ## 第十版真机结果（2027-01-02）
 
 写入第十版并切 A。USB 仍枚举为 Apple iPhone，手电筒行为未变。Mac 的 usbmuxd 不再报 `MuxVersionInput … too small`，并记下 `device connected`，说明 12 字节版本体已经生效。但后续 mux 协议仍有问题：`MuxInterfacev2Receive expected sequence 0 got 1`（设备第一帧 v2 的序号从 1 开始，主机期望 0）、`Received 72, expected 36 bytes`（两条 mux 帧落在同一次 USB 读取里）、多次 `TCP packet with no ACK`，之后 `Failed to connect to lockdownd … kAMDTimeOutError`。`xcrun devicectl list devices` 和 `xcrun xctrace list devices` 仍不列出这台手机，Xcode 暂不可用。
 
-结论：第十版只完成了版本包长度这一步；USB 数据 / lockdownd / CoreDevice 仍未通，不是 Xcode 可用版本。main 保持 `f3ff117`；分支 `fairlady/torch-usb` 的提交只作候选，待 mux 序号与分帧修正、且再上机验证之前不合入。
+结论：第十版只完成了版本包长度这一步；USB 数据 / lockdownd / CoreDevice 仍未通，Xcode 暂不可用。已合入 main；后续需要修正 mux 序号与分帧。

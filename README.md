@@ -30,8 +30,9 @@ PLZ110 (China) · 16 GB / 512 GB · ColorOS 17.0.2.301 CN01 · [Device photo](Do
 | Wi-Fi | 2.4 and 5 GHz, including 160 MHz on channel 44. Scans work while connected. Wi-Fi stays connected through lock and wake and rejoins a saved network after hotspot loss. |
 | Bluetooth | AirPods Pro paired and played audio over the Brahma controller. |
 | Battery | The NFG8011B reports charge level, current, voltage and temperature. The charging indicator responds to USB plug and unplug events. |
+| Flashlight | The PMH0101 flash LED can be switched from Control Center. |
 
-**Known issues** · Large clock digits can show fine streaks. The Action Button settings page has no body model. The button works. Battery readings still need testing across a full discharge.
+**Known issues** · Large clock digits can show fine streaks. The Action Button settings page has no body model. The button works. The phone enumerates as an Apple iPhone over USB, but host data services (Finder, Xcode) are not yet usable. Battery readings still need testing across a full discharge.
 
 **Still missing** · Always-on display, built-in audio, cellular, cameras and other sensors.
 

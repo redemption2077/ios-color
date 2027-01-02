@@ -141,7 +141,26 @@ OP64DDL1)
 	python3 "$(dirname "$0")/update-system.py" "$IMG" --check-install
 	[ "$(su_ 'getprop ro.gsid.image_running')" != 1 ] || die "already running a GSI"
 	[ "$(su_ 'gsi_tool status' | sed -n 1p)" = normal ] || die "a DSU already exists or gsid is unavailable"
-	[ "$(su_ 'for d in /metadata/gsi/dsu /data/gsi/dsu; do [ -d "$d" ] && [ -z "$(ls -A "$d")" ] || exit 1; done; echo clear')" = clear ] ||
+	# C.25 gsid leaves the active slot name and two empty directories after
+	# a successful wipe. Accept only those remnants, never files in either
+	# slot directory, symlinks, install markers or a different DSU.
+	[ "$(su_ "root='$R'"'
+		m=$root/metadata/gsi/dsu
+		for d in "$m" "$root/data/gsi/dsu"; do
+			[ -d "$d" ] && [ ! -L "$d" ] && ls -A "$d" >/dev/null || exit 1
+			for f in "$d"/* "$d"/.[!.]* "$d"/..?*; do
+				[ ! -L "$f" ] || exit 1
+				[ -e "$f" ] || continue
+				case "$f" in
+					"$m/active")
+						[ -f "$f" ] && [ "$(stat -c %s "$f")" = 8 ] && [ "$(cat "$f")" = ioshyper ] || exit 1 ;;
+					"$d/ioshyper")
+						[ -d "$f" ] && left=$(ls -A "$f") && [ -z "$left" ] || exit 1 ;;
+					*) exit 1 ;;
+				esac
+			done
+		done
+		echo clear')" = clear ] ||
 		die "another DSU has files on this phone" ;;
 *) die "unsupported phone" ;;
 esac

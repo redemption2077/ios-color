@@ -8,7 +8,7 @@
 
 实测机由 B 槽启动 ColorOS。A 槽原本标记为不可启动，保留了版本不同的底层固件。安装时仅替换 `boot_a`，不复制 B 槽固件，也不安装开机自动切槽服务。
 
-从 A 槽菜单进入 iOS 后，八核上线，UFS 接管成功，系统卷挂载，Data 写入并在后续启动恢复。已实测进入桌面、打开「设置」、上滑返回，以及从菜单回到 ColorOS。原安装的 128 GB DSU 已用 `--compare` 读回核对。公开整理后的构建、恢复原厂启动脚本和新同步的上游改动目前只做了主机验证。
+已验证八核运行、原生 UFS、重启后恢复 Data、打开「设置」、上滑回桌面和返回 ColorOS。128 GB 和 256 GB 两种 DSU 的系统卷均通过 `--compare` 读回校验。256 GB 从公开源码重新构建并全新安装，「关于本机」显示 256 GB。恢复原厂 `boot_a` 命令只在主机上验证过。
 
 ## 准备 Mac
 
@@ -89,18 +89,19 @@ grep -E 'stock_a=|boot_b.*= [[:xdigit:]]{64}' tools/ios-hyper/phone/ios-hyper-se
 
 ### 一、首次分配空间
 
-实测使用 128 GB，来自 Android 可用空间。额外需要 1 GiB 辅助镜像、一份系统卷临时副本及 16 GB 预留空间。Android 在 `/data/gsi/dsu/ioshyper` 创建 DSU，无需重划 GPT 或扩大 `super`。先做只读检查。
+128 GB 和 256 GB 都从 Android 可用空间分配。另需 1 GiB 辅助镜像、一份系统卷临时副本和 16 GiB 预留空间。Android 在 `/data/gsi/dsu/ioshyper` 创建 DSU，不改动 GPT 和 `super`。选好容量后先运行检查。
 
 ```sh
 PHONE=tools/ios-hyper/phone
 OUT="$WORK/out"
-IOS_HYPER_CHECK_ONLY=1 bash "$PHONE/install-system.sh" "$OUT/system27.apfs" 128
+GB=256  # 或 128
+IOS_HYPER_CHECK_ONLY=1 bash "$PHONE/install-system.sh" "$OUT/system27.apfs" "$GB"
 ```
 
 下面第一条命令会**创建 DSU 并写入系统卷**，只在首次安装时使用。第二条核对实际内容。DSU 在 Android 侧应保持 disabled。
 
 ```sh
-bash "$PHONE/install-system.sh" "$OUT/system27.apfs" 128
+bash "$PHONE/install-system.sh" "$OUT/system27.apfs" "$GB"
 python3 "$PHONE/update-system.py" "$OUT/system27.apfs" --compare
 ```
 

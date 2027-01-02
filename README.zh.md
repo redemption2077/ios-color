@@ -23,7 +23,7 @@
 | &nbsp;模&#8288;块&nbsp; | C.25 实机表现 |
 | :---: | --- |
 | 启动 | A 槽运行 Mu UEFI 启动菜单，B 槽保留 ColorOS。八个 CPU 核心均已上线。 |
-| 存储 | 原生 UFS、128 GB Android DSU、APFS 系统卷和持久化 Data。 |
+| 存储 | 原生 UFS、128 GB 或 256 GB Android DSU、APFS 系统卷和持久化 Data。 |
 | 图形 | AA616 面板、Adreno 840 v2、Turnip、Metal 转译与 GPU 合成。当前配置为 60 Hz，GPU 上限 422&nbsp;MHz。 |
 | 交互 | 可从桌面打开「设置」并上滑返回。支持锁屏、S3910 多点触控、轻点唤醒和电源、音量键。 |
 

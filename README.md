@@ -23,7 +23,7 @@ PLZ110 (China) · 16 GB / 512 GB · ColorOS 17.0.2.301 CN01 · [Device photo](Do
 | Area | Verified on C.25 |
 | --- | --- |
 | Boot | Mu UEFI menu on slot A, ColorOS on B. All eight CPU cores online. |
-| Storage | Native UFS, 128 GB Android DSU, APFS System and persistent Data. |
+| Storage | Native UFS, 128 or 256 GB Android DSU, APFS System and persistent Data. |
 | Graphics | Adreno 840 v2, Turnip and Metal translation drive the AA616 display. The build requests 60 Hz and caps the GPU at 422 MHz. |
 | Input | Open Settings and swipe back to the Home Screen. S3910 multitouch, tap to wake, power and volume buttons work. |
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## OnePlus 15T · 2027-01-02
+
+- A fresh 256 GB installation from the public build reached the Home Screen on PLZ110 C.25. Settings reported the full capacity.
+- The installer accepts empty `ioshyper` directories left by ColorOS after removal. It still refuses an existing DSU.
+
 ## OnePlus 15T · 2027-01-01
 
 - PLZ110 on ColorOS C.25 reached the iOS 27 Home Screen from the A-slot menu and a persistent 128 GB DSU.

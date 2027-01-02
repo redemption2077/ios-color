@@ -8,7 +8,7 @@ This guide covers the PLZ110 only. It uses the same [ios-hyper build](../ios-hyp
 
 A Chinese-market PLZ110, project 25821, 16 GB RAM, 512 GB storage, ColorOS 17.0.2.301 CN01 (`PLZ110_11.C.25_1250_202612042338`). ColorOS runs from B. A already had a different complete firmware set and was marked unbootable before the port. The menu replaces only `boot_a`. No automatic slot service is installed.
 
-The device booted from the menu, brought up all eight cores and native UFS, mounted the system, restored Data on a later boot and reached SpringBoard. Settings opened and the Home gesture worked. The return to ColorOS was also tested. The original 128 GB DSU installation was read back with `--compare`. This is a development snapshot. The reorganized source, explicit restore command and subsequent upstream changes have been tested on the host only.
+The phone brought up eight cores and native UFS, restored Data after a restart, opened Settings, returned Home and booted back into ColorOS. Both 128 GB and 256 GB installations passed the System readback with `--compare`. A clean build from public source booted on a fresh 256 GB DSU and Settings reported 256 GB. The stock `boot_a` restore command has only been tested on the host.
 
 ## Host setup
 
@@ -85,18 +85,19 @@ grep -E 'stock_a=|boot_b.*= [[:xdigit:]]{64}' tools/ios-hyper/phone/ios-hyper-se
 
 ### 1. Allocate storage once
 
-The 128 GB tested configuration needs 128,000,000,000 bytes of Android free space plus a 1 GiB auxiliary file, one temporary copy of System and a 16 GB reserve. Android allocates the DSU under `/data/gsi/dsu/ioshyper`. The installer does not repartition GPT or `super`. Keep the DSU disabled in Android.
+Choose 128 or 256 GB of Android free space. Allow another 1 GiB for the auxiliary image, one temporary copy of System and a 16 GiB reserve. Android allocates the DSU under `/data/gsi/dsu/ioshyper` without repartitioning GPT or `super`. Keep it disabled in Android.
 
 ```sh
 PHONE=tools/ios-hyper/phone
 OUT="$WORK/out"
-IOS_HYPER_CHECK_ONLY=1 bash "$PHONE/install-system.sh" "$OUT/system27.apfs" 128
+GB=256  # or 128
+IOS_HYPER_CHECK_ONLY=1 bash "$PHONE/install-system.sh" "$OUT/system27.apfs" "$GB"
 ```
 
 The next command **creates and populates the DSU**. Skip it on an existing installation. The comparison that follows checks the content on storage.
 
 ```sh
-bash "$PHONE/install-system.sh" "$OUT/system27.apfs" 128
+bash "$PHONE/install-system.sh" "$OUT/system27.apfs" "$GB"
 python3 "$PHONE/update-system.py" "$OUT/system27.apfs" --compare
 ```
 

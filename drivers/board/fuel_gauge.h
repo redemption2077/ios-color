@@ -71,14 +71,15 @@ gauge_twice(struct i2c_gpio *bus, uint8_t reg, uint32_t *value)
 	return false;
 }
 
-/* all of it; false when something was not read. What it reads need not be a battery's: gauge_believed() */
+/* NFG8011B on PLZ110 shares these standard words. Its driver does not
+ * identify 0x3c as the design capacity, so leave that quantity unknown. */
 static bool
-gauge_read(struct i2c_gpio *bus, struct gauge_reading *g)
+gauge_read(struct i2c_gpio *bus, struct gauge_reading *g, bool read_design)
 {
-	uint32_t percent, mv, ma, kelvin, left, full, design, cycles;
+	uint32_t percent, mv, ma, kelvin, left, full, design = 0, cycles;
 
 	if (!gauge_twice(bus, GAUGE_PERCENT, &percent) || !gauge_twice(bus, GAUGE_TEMPERATURE, &kelvin) ||
-	    !gauge_twice(bus, GAUGE_FULL, &full) || !gauge_twice(bus, GAUGE_DESIGN, &design) ||
+	    !gauge_twice(bus, GAUGE_FULL, &full) || (read_design && !gauge_twice(bus, GAUGE_DESIGN, &design)) ||
 	    !gauge_twice(bus, GAUGE_CYCLES, &cycles) || !gauge_twice(bus, GAUGE_LEFT, &left) ||
 	    !gauge_word(bus, GAUGE_VOLTAGE, &mv) || !gauge_word(bus, GAUGE_CURRENT, &ma)) {
 		return false;

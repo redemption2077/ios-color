@@ -54,6 +54,9 @@ die() { echo "ios-hyper-build: $*" >&2; exit 1; }
 say() { echo; echo "=== ios-hyper-build: $*"; }
 if [ "$BOARD" = fairlady ]; then
 	(umask 077 && mkdir -p "$WORK")
+	# Keep the workspace private. APFS copies the staging tree's Unix
+	# modes verbatim, including directory traversal for mobile (uid 501).
+	umask 022
 	# shellcheck source=tools/ios-hyper/fairlady/build.sh
 	source "$REPO/tools/ios-hyper/fairlady/build.sh"
 else
@@ -148,7 +151,12 @@ assert m.get('ProductBuildVersion') == '24A437' and 'iPhone12,1' in m.get('Suppo
 # the Wi-Fi radio's runtime (Linux's ath12k on UniXNU's Ath12kWifi): an object the kernel links (kernel/build.sh PEACH_OBJECT)
 step_wifi() {
 	if [ "$BOARD" = fairlady ]; then
-		echo "fairlady: WIFI_PEACH is off until PCIe and power sequencing are verified"
+		# nw_pk selects the built-in UniXNU Peach backend, as on popsicle.
+		if [ -s "$PHONE/fw/wlan_mac.bin" ]; then
+			echo "fairlady: native Peach on PCIe 0, ColorOS board data"
+		else
+			echo "fairlady: no permanent Wi-Fi address in this pull, leaving the radio off"
+		fi
 		return
 	fi
 	THEOS=$THEOS bash "$REPO/external/ath12k/build.sh"
@@ -284,10 +292,16 @@ step_boot() {
 	if [ "$BOARD" = fairlady ]; then
 		torch=0
 		py=$FL_PY
+		"$py" "$FL" check-root "$WORK"
 		options="root_apfs=ufs_darwin var_flash=ufs launchd_unsecure_cache=1"
-		options="$options gpu=1 metal=1 metal_m2v=1 gpu8_speed=5 gpu_irq=0 gpu8_preempt=0"
-		options="$options fb_double=1 fbscale=2 fb_direct=0 fb_scan=0 fb_hz=60 thermal=1"
-		options="$options fairlady_s3910=2 touchscreen=1 m2v_tele=0 m2v_block=16 m2v_pools=96 usb=0"
+		# Common display and GPU defaults are in pe_bootargs.c, as for Xiaomi.
+		options="$options thermal=1 fairlady_s3910=2 touchscreen=1 usb=0 haptic=5"
+		if [ -s "$PHONE/fw/wlan_mac.bin" ]; then
+			options="$options nw=1 nw_pk=1"
+		fi
+		if [ -f "$PHONE/gauge" ] && [ "$(cat "$PHONE/gauge")" = nfg8011b ]; then
+			options="$options gauge=1"
+		fi
 	fi
 	local line="loader_return_after=0 sb_delay=8 $cores torch=$torch cam=$CAM island=$ISLAND buttons=1 identity=$SEED"
 	line="$line ufs=2 ufs_write=1$storage untethered=1 $options$power_arg ${BOOT_ARGS_EXTRA:-}"

@@ -318,9 +318,14 @@ micros(uint64_t absolute)
 	return ns / 1000;
 }
 
+static uint32_t gPanelRefreshHz;
+
 static inline uint32_t
 refreshHz(void)
 {
+	if (gPanelRefreshHz != 0) {
+		return gPanelRefreshHz;
+	}
 	return gRefreshHz >= 1 && gRefreshHz <= 240 ? gRefreshHz : kFBRefreshHz;
 }
 static inline uint32_t
@@ -348,6 +353,7 @@ recStep(void)
  * line takes `line_ticks` to read out. It is kept up to date from the counters (scanObserve()).
  */
 extern "C" bool hakios_display_scan_start(void);
+extern "C" bool hakios_board_named(const char * name);
 extern "C" bool hakios_display_scan(uint32_t * frame, uint32_t * line);
 extern "C" bool hakios_display_scan_video(void);
 static TUNABLE(uint32_t, gScan, "fb_scan", 1);
@@ -934,6 +940,31 @@ IOMobileFramebuffer::start(IOService * provider)
 	fScanLead = usToAbs(gScanLeadUs >= 1000 && gScanLeadUs <= 8000 ? gScanLeadUs : 2000);
 	if (gScan) {
 		scanCalibrate();
+	}
+	/* AA616 has several timings on the same link clock. Advertise only
+	 * the rate observed on INTF_1, before publishing the display modes. */
+	if (hakios_board_named("fairlady")) {
+		uint64_t us = gPanel.ok ? micros(gPanel.period) : 0;
+		/* A working frame counter doesn't guarantee a usable line counter.
+		 * In that case we can still clock the compositor at the measured
+		 * cadence, without predicting where the next readout starts. */
+		uint32_t first, last, line;
+		if (us == 0 && gScan && hakios_display_scan(&first, &line)) {
+			uint64_t start = mach_absolute_time();
+			IOSleep(200);
+			if (hakios_display_scan(&last, &line) && last - first >= 9 && last - first <= 40) {
+				us = micros(mach_absolute_time() - start) / (last - first);
+			}
+		}
+		uint32_t measured = us >= 7900 && us <= 8800 ? 120 :
+		    us >= 10500 && us <= 11700 ? 90 : us >= 15800 && us <= 17600 ? 60 : 0;
+
+		gPanelRefreshHz = measured && measured <= gRefreshHz ? measured : kFBRefreshHz;
+		if (gPanelRefreshHz != measured) {
+			gPanel.ok = false;
+		}
+		IOLog("MiniIOMobileFramebuffer: fairlady INTF_1 %llu us, publishing %u Hz (scan sync %u)\n",
+		    us, gPanelRefreshHz, gPanel.ok);
 	}
 	if (gDoubleBuffer || hakios_backlight_soft()) {
 		vm_size_t backBufferSize = (vm_size_t) fPanelHeight * fRowBytes;
@@ -1890,6 +1921,7 @@ IOMobileFramebuffer::helperMain(void * self, wait_result_t result __unused)
 void
 IOMobileFramebuffer::scanCalibrate(void)
 {
+	const uint32_t intervals = hakios_board_named("fairlady") ? 4 : 1;
 	uint64_t deadline = mach_absolute_time() + usToAbs(100000), at[2] = { 0, 0 }, start = 0, now;
 	uint32_t frame, line, frames[2] = { 0, 0 }, lines[2] = { 0, 0 }, firstFrame = 0;
 	bool counting = false;
@@ -1927,7 +1959,7 @@ IOMobileFramebuffer::scanCalibrate(void)
 			return;
 		}
 		now = mach_absolute_time();
-		if (frame != firstFrame && line >= 100 && line + 100 < fPanelHeight) {
+		if (frame - firstFrame >= intervals && line >= 100 && line + 100 < fPanelHeight) {
 			uint64_t later = now - (uint64_t) line * gPanel.line_ticks, period = (later - start) / (frame - firstFrame);
 			uint64_t ns;
 

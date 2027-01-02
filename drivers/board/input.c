@@ -29,6 +29,11 @@
 #include <pexpert/pexpert.h>
 
 #include "kernel.h"
+#include "kconfig.h"
+#if CONFIG_FAIRLADY_PHONE
+#include <sys/reboot.h>
+#include "board.h"
+#endif
 
 #define TOUCH_QUEUE     512             /* records; a power of two */
 
@@ -97,10 +102,37 @@ static uint32_t touch_head, touch_tail;        /* read from head, add at tail */
 static thread_call_t exit_call;
 static uint32_t fingers_down;           /* one bit for each finger a driver says is down */
 
+#if CONFIG_FAIRLADY_PHONE
+/* On an installed system the window server can still submit frames while
+ * the five-finger shortcut tears down the GPU. Take the same path as
+ * reboot(0) so clients exit and /private/var unmounts before halt_all_cpus
+ * gives the GPU back. No switch-to-Android request: return to the menu. */
+static void
+menu_restart(__unused void *arg, __unused wait_result_t result)
+{
+	int error = reboot_kernel(RB_AUTOBOOT, NULL);
+	if (error != EBUSY) {
+		hakios_adreno_stop();
+		loader_return();
+	}
+	thread_terminate(current_thread());
+}
+#endif
+
 static void
 exit_hold_elapsed(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
 {
 	printf("\n--- %d fingers held on the screen for %d ms: back to the loader ---\n", EXIT_FINGERS, EXIT_HOLD_MS);
+#if CONFIG_FAIRLADY_PHONE
+	uint32_t installed = 0;
+	if (hakios_board_named("fairlady") && PE_parse_boot_argn("untethered", &installed, sizeof(installed)) && installed) {
+		thread_t thread;
+		if (kernel_thread_start(menu_restart, NULL, &thread) == KERN_SUCCESS) {
+			thread_deallocate(thread);
+			return;
+		}
+	}
+#endif
 	hakios_adreno_stop();
 	loader_return();
 }

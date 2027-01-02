@@ -16,6 +16,9 @@ set -eo pipefail
 RN=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=env.sh
 source "$RN/userland/env.sh"
+# A restrictive shell umask must not make the embedded system root private
+# to uid 0. Credentials and per-phone inputs have their own file modes.
+if [ "${BOARD:-}" = fairlady ]; then umask 022; fi
 sed_inplace() {
 	if [ "$(uname -s)" = Darwin ]; then sed -i '' "$@"; else sed -i "$@"; fi
 }
@@ -754,8 +757,11 @@ echo "/hakios/lib/libhakios-poster.dylib PosterBoard" >> $T/etc/inject.conf
 # (2026-11-28) poster snapshots as PNG, not ATX, in every process that writes or reads them (src:
 # components/wallpaper/inject_snapformat.c; boot-arg poster_atx=1: Apple's ATX)
 echo "/hakios/lib/libhakios-snapformat.dylib PosterBoard Preferences SpringBoard CollectionsPoster EmojiPosterExtension GradientPosterExtension MercuryPosterExtension PhotosPosterProvider AegirPoster ClockPosterExtension InfographPoster AmbientPhotoFramePosterProvider AvatarPosterExtension" >> $T/etc/inject.conf
-# (2026-12-27) Weather: the astronomy view sets an extended-range CAMetalLayer pixel format
-echo "/hakios/lib/libhakios-weather-xr.dylib Weather" >> $T/etc/inject.conf
+# Weather and the PLZ110 Astronomy wallpaper use the same NUNIAstronomyVistaView.
+# QuartzCore rejects the XR format in setPixelFormat: before a drawable is allocated.
+xr_clients=Weather
+if [ "$BOARD" = fairlady ]; then xr_clients="$xr_clients AegirPoster"; fi
+echo "/hakios/lib/libhakios-weather-xr.dylib $xr_clients" >> "$T/etc/inject.conf"
 # (2026-12-17) a wallpaper made from a photo is saved: its HEIC images written as PNG, there being no HEVC encoder (src:
 # components/wallpaper/inject_heicpng.c)
 echo "/hakios/lib/libhakios-heicpng.dylib PosterBoard PhotosPosterProvider" >> $T/etc/inject.conf

@@ -35,7 +35,7 @@ The Darwin libraries also need `iPhoneOS16.5.sdk` from [theos/sdks](https://gith
 
 ## Build without writing to the phone
 
-Use the iPhone 11 (`iPhone12,1`) iOS 27.0 IPSW for 24A437. The build checks its digest, verifies the three restore volumes and mounts them read-only. Connect one phone with USB debugging enabled and root already granted to the ADB shell. On ColorOS B, run the pull once into a new directory.
+Use the iPhone 11 (`iPhone12,1`) iOS 27.0 IPSW for 24A437. The build checks its digest, verifies the three restore volumes and mounts them read-only. Connect one phone with USB debugging enabled and root already granted to the ADB shell. On ColorOS B, **turn on Wi-Fi** and run the pull once into a new directory.
 
 ```sh
 export BOARD=fairlady
@@ -49,6 +49,8 @@ bash ios-hyper-build.sh
 ```
 
 After the pull, no connected phone is needed for builds. Keep the exports in your shell or in the ignored `ios-hyper.conf`. Use a fresh `WORK` for a different board. The build fetches pinned dependencies, generates the board tables and builds Mu, XNU, libraries, the system image and the menu. The two output images are a matched pair. Keep the identity under `private/PLZ110/config/` across updates.
+
+Older pulls without `wlan0.permanent` leave Wi-Fi off. To upgrade, set `PHONE_PULL` to a new directory and repeat the pull and build above. The Wi-Fi address, firmware, generated images and device logs are private. Keep them off GitHub.
 
 | Change | Rebuild |
 | --- | --- |

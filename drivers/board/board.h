@@ -231,6 +231,7 @@ struct hakios_board {
 		uint16_t volume_down;           /* volume down on PMIC GPIO -> RESIN_N is volume up */
 		uint16_t volume_up;             /* the GPIO volume up pulls low */
 		uint16_t volume_up_tlmm;        /* ... or, instead, this pin of the SoC (TLMM), low while pressed; 0: none */
+		uint16_t action_tlmm;           /* optional active-low Action button, separate from the volume keys */
 		const char *pon_name, *volume_up_name;  /* for the log: "GPIO6 of the PM8350" */
 	} buttons;
 

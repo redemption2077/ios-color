@@ -398,6 +398,7 @@ static int pk_bd_mode = -1;             /* -1=boot-arg nw_pk_bd, 0=bd_p2.elf, 1=
 static const char *pk_bd_active = "bd_p2.elf";
 static uint32_t pk_want_restart;
 static uint32_t pk_want_scan;
+static char pk_country[3] = "CH";
 
 static const uint8_t *
 pk_file(const char *name, uint64_t *size)
@@ -2058,8 +2059,7 @@ wifi_mission_start(PeachMhiDma calibration)
 		pk_note("WMI phase %u failed: %d event %#x tag %u", wifi_wmi.phase, err, wifi_wmi.last_event, wifi_wmi.last_tag);
 		return EIO;
 	}
-	pk_note("WMI READY: MAC %02x:%02x:%02x:%02x:%02x:%02x, radio pdev %u lmac %u mode %u, peer metadata v%u",
-	    wifi_wmi.mac[0], wifi_wmi.mac[1], wifi_wmi.mac[2], wifi_wmi.mac[3], wifi_wmi.mac[4], wifi_wmi.mac[5],
+	pk_note("WMI READY: radio pdev %u lmac %u mode %u, peer metadata v%u",
 	    wifi_wmi.radio.pdev, wifi_wmi.radio.lmac, wifi_wmi.radio.mode, wifi_wmi.peer_metadata_version);
 	wifi_phase = 13;
 	wifi_step = "dual-MAC hardware mode";
@@ -2079,16 +2079,13 @@ wifi_mission_start(PeachMhiDma calibration)
 		return EIO;
 	}
 	wifi_phase = 15;
-	if (pk_arg("nw_pk_cc", 1) != 0) {
-		/*
-		 * WCN7850 firmware needs explicit WMI_SET_CURRENT_COUNTRY before first scan to bring up 5 GHz RX;
-		 * CH covers UNII-1/2A (ch 36-64, 160 MHz ch 50), UNII-2C (ch 100-140, 160 MHz ch 114) and UNII-3.
-		 */
+	if (pk_country[0]) {
+		/* Firmware needs WMI_SET_CURRENT_COUNTRY before the first scan for 5 GHz RX. */
 		const PeachWmiRegDomain *r = &wifi_wmi.regulatory[wifi_wmi.radio.phy];
 
-		wifi_step = "country CH";
-		err = peach_wmi_set_country(&wifi_wmi, "CH");
-		pk_note("country CH: %d, rules now %c%c (%u + %u)", err, r->alpha2 & 0xff, (r->alpha2 >> 8) & 0xff, r->count_2g,
+		wifi_step = "country";
+		err = peach_wmi_set_country(&wifi_wmi, pk_country);
+		pk_note("country %s: %d, rules now %c%c (%u + %u)", pk_country, err, r->alpha2 & 0xff, (r->alpha2 >> 8) & 0xff, r->count_2g,
 		    r->count_5g);
 		if (wifi_wmi.error) {
 			return EIO;
@@ -2596,7 +2593,7 @@ hakios_pk_start(void)
 	peach_rx_accept_aggregated = pk_arg("nw_pk_rx_agg", 1) != 0;
 	/* Dual-MAC init (nw_pk_dual=1 default; awdl=1 also enables it): bd_p2.elf needs DBS/dual-MAC RF switch routing for 5G LB */
 	pk_awdl_wanted = pk_arg("awdl", 0);
-	wifi_second_boot = peach_wmi_init_dual = (pk_awdl_wanted || pk_arg("nw_pk_dual", 1) != 0) ? 1 : 0;
+	wifi_second_boot = peach_wmi_init_dual = (pk_awdl_wanted || pk_arg("nw_pk_dual", !hakios_board_named("fairlady")) != 0) ? 1 : 0;
 	if (pk_awdl_wanted) {
 		peach_wmi_vdevs = 4;
 		peach_rx_awdl = 1;
@@ -2614,9 +2611,20 @@ hakios_pk_start(void)
 	if (peach_station_ba_max < 2 || peach_station_ba_max > 256) {
 		peach_station_ba_max = 256;
 	}
+	if (hakios_board_named("fairlady")) {
+		uint64_t length = 0;
+		const uint8_t *cc = hakios_nw_fw_file("fw", "wlan_country", &length, NULL);
+		pk_country[0] = 0;
+		if (cc && length == 2 && cc[0] >= 'A' && cc[0] <= 'Z' && cc[1] >= 'A' && cc[1] <= 'Z') {
+			memcpy(pk_country, cc, 2);
+		}
+	}
+	if (!pk_arg("nw_pk_cc", 1)) {
+		pk_country[0] = 0;
+	}
 	pk_note("HT20 %s (nw_pk_ht), country %s (nw_pk_cc), BA max %u, RX bufs %u",
 	    peach_station_ht_enable ? "offered" : "off",
-	    pk_arg("nw_pk_cc", 1) ? "CH" : "firmware default",
+	    pk_country[0] ? pk_country : "firmware default",
 	    peach_station_ba_max, PEACH_RX_BUFFERS);
 	err = wifi_start();
 	if (err && wifi_second_boot && wifi_wlfw.calibration_done && wifi_wlfw.calibration.bytes) {
@@ -3261,11 +3269,9 @@ peach_net_channels(PeachWmiScanChannel *out, unsigned capacity)
 int
 peach_net_attach(const unsigned char mac[6])
 {
-	pk_note("the radio is up (MAC %02x:%02x:%02x:%02x:%02x:%02x); iOS may scan and join", mac[0], mac[1], mac[2], mac[3],
-	    mac[4], mac[5]);
+	pk_note("the radio is up; iOS may scan and join");
 	if (memcmp(mac, pk_mac, 6) != 0) {
-		pk_note("(en0 was made with %02x:%02x:%02x:%02x:%02x:%02x)", pk_mac[0], pk_mac[1], pk_mac[2], pk_mac[3], pk_mac[4],
-		    pk_mac[5]);
+		pk_note("firmware returned a different address from en0");
 	}
 	pk_radio_up = 1;
 	if (pk_arg("nw_pk_cycle", 1)) {

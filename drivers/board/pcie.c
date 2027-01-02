@@ -46,6 +46,7 @@
 #include <vm/vm_kern_xnu.h>          /* (12377: kmem_alloc, KMA_*) */
 
 #include "cache.h"
+#include "board.h"
 #include "kernel.h"          /* (ml_io_map_unmappable, kvtophys: as XNU defines them) */
 #include "log.h"
 
@@ -472,6 +473,19 @@ static const struct supply {
 	{ "rfa1 (pmh0110_f_s8)", "S8F_E0", 1876, 2000, false },
 };
 
+/* PLZ110 C.25 uses L8B for the antenna switch. With the radio connected
+ * ColorOS holds it at 1.8 V. The L3K and L6K antenna votes belong to Xiaomi. */
+static const struct supply plz_antenna = { "ant-share (pmh0101_l8)", "L8B_E0", 1800, 1800, true };
+
+static const struct supply *
+radio_supply(unsigned i)
+{
+	if (hakios_board_named("fairlady") && strcmp(supplies[i].name, "L3K_E1") == 0) {
+		return &plz_antenna;
+	}
+	return &supplies[i];
+}
+
 /*
  * (12377, 2026-11-25) What a power cycle may never take away. 16.5's cold cycle (a stuck firmware's restart: about every second
  * start there) withdrew all seven rails and the reference clock for 1.5 s; there the storage was not in use. Here /private/var is
@@ -485,7 +499,7 @@ supply_stays(const char *name)
 {
 	int bt = 0;
 
-	return strncmp(name, "S7F", 3) == 0 || strncmp(name, "S8F", 3) == 0 ||
+	return hakios_board_named("fairlady") || strncmp(name, "S7F", 3) == 0 || strncmp(name, "S8F", 3) == 0 ||
 	       (PE_parse_boot_argn("bt", &bt, sizeof(bt)) && bt != 0);
 }
 
@@ -500,12 +514,17 @@ supply_on(const struct supply *s)
 	uint32_t data[3] = { s->millivolts, 1, VRM_MODE_LDO_HPM }, most = 0;
 	unsigned count = 3;
 
-	if (PE_parse_boot_argn("pcie_volts", &most, sizeof(most)) && most != 0) {
+	if (!hakios_board_named("fairlady") && PE_parse_boot_argn("pcie_volts", &most, sizeof(most)) && most != 0) {
 		data[0] = s->max_millivolts;
 	}
 	if (base == 0) {
 		hakios_say("pcie: supply %s: no %s in the command database\n", s->what, s->name);
 		return false;
+	}
+	if (hakios_board_named("fairlady") && strcmp(s->name, "S7F_E0") == 0) {
+		/* UFS VCCQ's parent is already held by the installed system.
+		 * Do not replace its AP voltage or mode vote for a radio reset. */
+		return true;
 	}
 	/* the mode for every one, not only the LDOs: 7 is an LDO's high-power mode and a PMIC5 SMPS's PWM, which keeps
 	 * the radio's digital rails (S1J, S2J) out of the light-load modes that cannot carry its boot ROM at work */
@@ -523,7 +542,7 @@ supply_on(const struct supply *s)
 		uint32_t v = 0;
 
 		if (android < 0) {
-			android = PE_parse_boot_argn("pcie_rails", &v, sizeof(v)) && v != 0;
+			android = hakios_board_named("fairlady") || (PE_parse_boot_argn("pcie_rails", &v, sizeof(v)) && v != 0);
 		}
 		if (android) {
 			if (strcmp(s->name, "S7F_E0") == 0) {
@@ -936,12 +955,12 @@ hakios_pcie_chip_supplies_on(void)
 	map_registers();
 	sleep_clock();
 	for (unsigned i = 0; i < sizeof(supplies) / sizeof(supplies[0]); i++) {
-		if (!supply_on(&supplies[i])) {
+		if (!supply_on(radio_supply(i))) {
 			return false;
 		}
 		sleep_ms(1);
 	}
-	if (!supply_on(&antenna)) {
+	if (!hakios_board_named("fairlady") && !supply_on(&antenna)) {
 		return false;
 	}
 	for (unsigned i = 0; i < sizeof(rf_clock_names) / sizeof(rf_clock_names[0]) && clock == 0; i++) {
@@ -967,6 +986,9 @@ hakios_pcie_antldo_get(void)
 bool
 hakios_pcie_antldo_set(bool on)
 {
+	if (hakios_board_named("fairlady")) {
+		return false;
+	}
 	if (on) {
 		if (!supply_on(&pk_antenna_ldo)) {
 			return false;
@@ -991,6 +1013,23 @@ step_radio_on(void)
 {
 	uint32_t clock = 0;
 	const char *clock_name = NULL;
+	const bool plz = hakios_board_named("fairlady");
+
+	if (plz) {
+		extern bool hakios_plz_thermal_ready(void);
+		if (!gcc || !tlmm || !rsc || !cmd_db || !parf || !phy || !dbi || !iatu ||
+		    !hakios_plz_thermal_ready() || rd(rsc) != 0x40300 || rd(rsc + 12) != 0x800c8104) {
+			hakios_say("pcie: fairlady: missing mappings, TSENS or DRV2\n");
+			return false;
+		}
+		for (unsigned i = 0; i < sizeof(supplies) / sizeof(supplies[0]); i++) {
+			const struct supply *s = radio_supply(i);
+			if ((rpmh_address(s->name) & 0xffff000fu) != 0x40000u) {
+				hakios_say("pcie: fairlady: missing VRM %s\n", s->name);
+				return false;
+			}
+		}
+	}
 
 	gpio_output(PIN_PERST, false);                  /* the radio held in PCIe reset meanwhile */
 	/* off first: a run before this one (the loader restarts warm) may have left it on, its boot ROM long past */
@@ -1005,10 +1044,10 @@ step_radio_on(void)
 		int was = -1;
 
 		PE_parse_boot_argn("pcie_bten", &bten, sizeof(bten));
-		if (bten != 2) {
+		if (!plz && bten != 2) {
 			hakios_say("pcie:   BT_EN: %s\n", hakios_pmic_gpio_set(1, 9, 0x8800, 5, bten == 1, &was) == 0 ?
 			    "set" : "NOT set");
-		} else if (radio_cycling) {
+		} else if (!plz && radio_cycling) {
 			/*
 			 * 2026-11-09: a Wi-Fi restart's cycle takes BT_EN down too (boot-arg nw_btcycle=0: not), so that the chip is
 			 * really off: with BT_EN high its power manager stayed up through the supplies' cut and the Wi-Fi firmware
@@ -1078,7 +1117,7 @@ step_radio_on(void)
 			hakios_say("pcie:   (dada) supply %s not voted\n", supplies[i].what);
 			continue;
 		}
-		if (!supply_on(&supplies[i])) {
+		if (!supply_on(radio_supply(i))) {
 			return false;
 		}
 		sleep_ms(1);
@@ -1088,6 +1127,10 @@ step_radio_on(void)
 
 		PE_parse_boot_argn("pcie_antldo", &ant, sizeof(ant));
 		PE_parse_boot_argn("pcie_rails", &rails, sizeof(rails));
+		if (plz) {
+			ant = 0;
+			rails = 1;
+		}
 		if (ant != 0) {
 			pk_antldo_on = supply_on(&pk_antenna_ldo);
 			aspm_say("pcie: rails: antenna LDO L6K at 1700 mV: %s\n", pk_antldo_on ? "voted" : "FAILED");
@@ -1922,7 +1965,28 @@ radio_smmu(void)
 {
 	static const uint32_t streams[2] = { 0x1400, 0x1401 };
 	vm_offset_t smmu = ml_io_map(SMMU_PHYS, 0x2000), cb;
-	uint32_t groups = rd(smmu + 0x20) & 0xff, group[2];
+	uint32_t groups, group[2];
+
+	if (!smmu) {
+		return false;
+	}
+	groups = rd(smmu + 0x20) & 0xff;
+	if (hakios_board_named("fairlady")) {
+		/* S3910 on PLZ110 uses FIFO, so the radio needs an unused bank.
+		 * Check all active streams before touching the context registers. */
+		if ((rd(smmu + 0x24) & 0xff) <= SMMU_BANK) {
+			hakios_say("pcie: no bank %u on this SMMU\n", SMMU_BANK);
+			return false;
+		}
+		for (uint32_t n = 0; n < groups; n++) {
+			uint32_t smr = rd(smmu + 0x800 + 4 * n);
+			uint32_t s2cr = rd(smmu + 0xc00 + 4 * n);
+			if ((smr >> 31) && (s2cr & 0x300ffu) == SMMU_BANK) {
+				hakios_say("pcie: bank %u already serves stream %#x\n", SMMU_BANK, smr & 0xffff);
+				return false;
+			}
+		}
+	}
 
 	radio_smmu_global = smmu;	/* (12-05) for hakios_pcie_smmu_global */
 	uint64_t tables;

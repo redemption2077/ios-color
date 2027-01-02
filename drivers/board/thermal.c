@@ -72,6 +72,7 @@
 #include "kconfig.h"
 #include "cpufreq_hw.h"
 #include "thermal_core.h"
+#include "fairlady/Gen8Profile.h"
 #include "log.h"
 
 extern void hakios_backlight_set_cap(uint32_t level);
@@ -562,8 +563,8 @@ SYSCTL_PROC(_kern_hakios, OID_AUTO, low_power, CTLTYPE_INT | CTLFLAG_RW | CTLFLA
 /* ---- start and end ------------------------------------------------------------------------------- */
 
 /* The first sample is synchronous, before any Gen8 startup. Subsequent
- * samples run on the loader's existing one-second stop call. No governor,
- * register writes, CPU frequency requests or extra worker for this board.
+ * samples run on the loader's existing one-second stop call. The Gen8
+ * governor reads the resulting limit. No CPU or TSENS register writes.
  * The polling side cannot race the initial sample: arm only after it. */
 static struct plz_temp_sample plz_sample;
 static uint64_t plz_updated;
@@ -586,6 +587,13 @@ plz_temperature_read(void)
 	else if (silent) plz_sample.fault = PLZ_TEMP_LOST;
 	else if (age >= PLZ_TEMP_STALE_NS) plz_sample.fault = PLZ_TEMP_STALE;
 	hottest = plz_sample.fault ? TH_NONE : reading;
+	/* Feed the existing Gen8 governor. Leave CPU/DDR control to firmware. */
+	uint32_t next = plz_g8_guard(guard, plz_sample.fault ? 0 : plz_sample.last);
+	if (next != guard || plz_sample.samples == 1 || plz_sample.fault) {
+		guard = next;
+		say("thermal: fairlady TSENS %u tenths C (%u readings), peak %u, GPU guard %u, fault %u\n",
+		    plz_sample.last, plz_sample.valid, plz_sample.peak, next, plz_sample.fault);
+	}
 	__atomic_store_n(&plz_usable, !plz_sample.fault, __ATOMIC_RELEASE);
 }
 

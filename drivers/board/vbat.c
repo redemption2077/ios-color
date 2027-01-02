@@ -1359,6 +1359,23 @@ vbat_find_usbin(void)
 	say("vbat: no channel for the charger's USB input: whether the cable is in is not known (taken for in)\n");
 }
 
+/* Standalone use of the read-only USBIN observer. PLZ110 has its own
+ * gauge. Don't start the Xiaomi ADC, charge pumps or wireless receiver. */
+int hakios_plz_usbin(void);
+int
+hakios_plz_usbin(void)
+{
+	static bool looked;
+	if (!hakios_board_named("fairlady")) {
+		return -1;
+	}
+	if (!looked) {
+		looked = true;
+		vbat_find_usbin();
+	}
+	return vbat_cable();
+}
+
 void
 hakios_vbat_init(void)
 {

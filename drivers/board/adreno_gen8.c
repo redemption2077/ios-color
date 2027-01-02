@@ -1199,6 +1199,13 @@ static uint32_t gpu_speed_count = GPU_SPEEDS_BASE;
 static TUNABLE(uint32_t, gpu_speed_setting, "gpu8_speed", 10);
 static bool plz110_votes;
 #define gpu_speed_index ((plz110_votes && gpu_speed_setting > PLZ_G8_LIMIT_INDEX) ? PLZ_G8_LIMIT_INDEX : gpu_speed_setting)
+
+static uint32_t
+gpu_initial_speed(void)
+{
+	uint32_t top = gpu_speed_index >= 1 && gpu_speed_index < GPU_SPEEDS ? gpu_speed_index : 1;
+	return plz110_votes ? MIN(top, PLZ_G8_START_INDEX) : top;
+}
 static const struct {
 	uint32_t hz, level;
 } gmu_speeds[] = { { 0, 0 }, { 475000000, 0x38 }, { 700000000, 0x80 } };   /* popsicle dt (dada: 500/0x40, 650/0x80) */
@@ -1514,7 +1521,7 @@ phase_core_power(void)
 	 * every submission of the home screen took some 24 ms of GPU.
 	 */
 	vote[1] = 1;                            /* blocking */
-	vote[2] = gpu_speed_index >= 1 && gpu_speed_index < GPU_SPEEDS ? gpu_speed_index : 1;
+	vote[2] = gpu_initial_speed();
 	vote[3] = gpu_bus_index(vote[2]);
 	say("4: the 3D core at %u MHz (speed %u), bus level %u (%u KB/s)\n", gpu_speeds[vote[2]].hz / 1000000, vote[2],
 	    vote[3], ddr_kbps[vote[3]]);
@@ -4243,7 +4250,8 @@ gov_to(uint32_t *now_at, uint32_t index, uint32_t *votes)
 static void
 gov_thread(__unused void *parameter, __unused wait_result_t result)
 {
-	uint32_t top = gpu_speed_index >= 1 && gpu_speed_index < GPU_SPEEDS ? gpu_speed_index : 1, at = top, votes = 0, quiet = 0;
+	uint32_t top = gpu_speed_index >= 1 && gpu_speed_index < GPU_SPEEDS ? gpu_speed_index : 1;
+	uint32_t at = gpu_initial_speed(), votes = 0, quiet = 0;
 	uint32_t down = 0, down_most = 0, submitted = gov_submissions, ms_at[GPU_SPEEDS_MAX] = { 0 }, done = 0, stuck = 0;
 	uint64_t busy = hakios_gen8_busy_us(), then = mach_absolute_time(), said = then, worked = 0, ns;
 
@@ -4379,7 +4387,7 @@ gov_start(void)
 	thread_t thread;
 
 	if (!gpu_gov_on) {
-		say("gov: off (gpu8_gov=0): %u MHz all along\n", gpu_speeds[gpu_speed_index < GPU_SPEEDS ? gpu_speed_index : 1].hz / 1000000);
+		say("gov: off (gpu8_gov=0): %u MHz all along\n", gpu_speeds[gpu_initial_speed()].hz / 1000000);
 		return;
 	}
 	if (kernel_thread_start(gov_thread, NULL, &thread) == KERN_SUCCESS) {

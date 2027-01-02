@@ -8,7 +8,19 @@
 	soc = "sm8850";
 	// Gen8 additionally requires the live KGSL v2 handoff and an opt-in
 	// kernel configuration.
-	features = "buttons-pmic", "gpu-gen8";
+	features = "buttons-pmic", "gpu-gen8", "display-scan", "wifi-peach", "haptic-pmih010x";
+
+	// C.25 AA616 P-7-A0020. The slider stops at the normal max, below HBM.
+	// DCS 0x51 carries the two DBV bytes in panel order (bl-inverted-dbv).
+	backlight {
+		type = "dcs";
+		panel-mode = "command";
+		min = <1>;
+		max = <3515>;
+		restore = <1638>;
+		bytes = <2>;
+		byte-order = "msb-first";
+	};
 
 	// UniXNU-fairlady patches/run107/FairladyButtons.cpp and SpmiV8.h
 	// PON KPDPWR (bit 7), RESIN (bit 6, volume UP), PMH0101 GPIO6 low.
@@ -16,6 +28,7 @@
 		pon = <0x013>;
 		pon-name = "PMK8850 PON";
 		volume-down = <0x18d>;
+		action-tlmm = <97>;            // left key, active low, 32 ms debounce
 	};
 	thermal {
 		observe-only;

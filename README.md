@@ -24,12 +24,14 @@ PLZ110 (China) · 16 GB / 512 GB · ColorOS 17.0.2.301 CN01 · [Device photo](Do
 | --- | --- |
 | Boot | Mu UEFI menu on slot A, ColorOS on B. All eight CPU cores online. |
 | Storage | Native UFS, 128 or 256 GB Android DSU, APFS System and persistent Data. |
-| Graphics | Adreno 840 v2, Turnip and Metal translation drive the AA616 display. The build requests 60 Hz and caps the GPU at 422 MHz. |
-| Input | Open Settings and swipe back to the Home Screen. S3910 multitouch, tap to wake, power and volume buttons work. |
+| Display | AA616 at 120 Hz with direct scanout. Adjust brightness in Control Center. |
+| Graphics | Adreno 840 v2, Turnip and Metal translation. The GPU scales from 222 to 726 MHz under load. |
+| Input | S3910 multitouch, tap to wake, power and volume keys, the left Action Button and haptic feedback. |
+| Wi-Fi | Join a network in Settings and browse in Safari. Internet access survives a screen lock and wake. |
 
-**Next up** · Brightness control, 120 Hz, always-on display, GPU power management, haptics and the left action button.
+**Known issues** · Text in Settings and the Lock Screen clock can show artifacts. The Astronomy wallpaper extension crashes. The battery indicator is unreliable.
 
-**Still missing** · Wi-Fi, Bluetooth, accurate battery readings, audio, cellular, cameras and other sensors.
+**Still missing** · Bluetooth, always-on display, audio, cellular, cameras and other sensors.
 
 ## Build from source
 

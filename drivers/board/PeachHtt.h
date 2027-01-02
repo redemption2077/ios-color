@@ -37,7 +37,7 @@ const PeachHttPeer *peach_htt_peer(const PeachHtt *, unsigned vdev, const unsign
 /* Real VERSION_REQ/CONF, retaining implicit V1 TCL metadata. A completed
  * negotiation is not a configured DP path or evidence of packet exchange. */
 int peach_htt_negotiate(PeachHtt *);
-/* HTT 3.143 follows the captured native submission-only setup stream;
+/* HTT 3.143 and 3.149 use the native submission-only setup stream;
  * other versions require a matching successful SRING_SETUP_DONE.
  * Neither result proves that RX or association is working. */
 int peach_htt_setup_ring(PeachHtt *, const PeachHttRing *);

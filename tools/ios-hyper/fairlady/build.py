@@ -19,6 +19,31 @@ def call(*args):
     subprocess.run(args, cwd=REPO, check=True)
 
 
+def check_root(work):
+    """Reject a cached image that mobile cannot traverse, even on a boot-only rebuild."""
+    sys.path.insert(0, str(REPO / 'tools/apfs'))
+    import apfs
+    for image, name, paths in (
+        ('flashboot.apfs', 'Boot', ('/sbin/launchd',)),
+        ('root.apfs', 'hakios', ('/etc/inject.conf', '/lib/libhakios.dylib', '/lib/libhakios-sb.dylib',
+                                 '/lib/libhakios-brightness.dylib', '/lib/HakiosMetal.bundle/HakiosMetal')),
+    ):
+        container = apfs.Container(str(work / 'boot' / image))
+        try:
+            volume, = container.volumes()
+            require(volume.volname == name, f'unexpected volume in {image}')
+            for path in paths:
+                for entry in (*reversed(Path(path).parents), Path(path)):
+                    hit = volume.lookup(str(entry))
+                    inode = volume.inode(hit[0]) if hit else None
+                    directory = str(entry) != path
+                    allowed = 0o5 if directory or path == '/sbin/launchd' else 0o4
+                    require(inode and hit[1] == (4 if directory else 8) and inode.mode & allowed == allowed,
+                            f'{image}: {entry} unavailable to mobile. Rebuild from STEP=small.')
+        finally:
+            container.close()
+
+
 def unpack(work, ipsw):
     """Use Apple's three APFS volumes directly instead of a case-folded extraction."""
     ios = Path(os.environ.get('IOS', work / 'ios27'))
@@ -71,11 +96,13 @@ def graphics(work):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('unpack', 'graphics'))
+    parser.add_argument('action', choices=('unpack', 'graphics', 'check-root'))
     parser.add_argument('work', type=Path)
     parser.add_argument('ipsw', type=Path, nargs='?')
     a = parser.parse_args()
     if a.action == 'unpack':
         unpack(a.work.resolve(), a.ipsw)
+    elif a.action == 'check-root':
+        check_root(a.work.resolve())
     else:
         graphics(a.work.resolve())

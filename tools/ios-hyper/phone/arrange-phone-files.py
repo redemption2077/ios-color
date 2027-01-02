@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -95,6 +96,52 @@ def copy(src, dst):
     os.chmod(dst, 0o644)
 
 
+def fairlady_peach(p, out, running):
+    # The IP blocks match SM8850, but ColorOS connects the antenna switch
+    # to L8B, shares S7F with UFS, and provides its board file from ODM.
+    radio = '/soc/qcom,cnss-peach@b0000000'
+    pcie = '/soc/pcie@1c00000'
+    l8b = '/soc/rsc@18900000/drv@2/rpmh-regulator-l8b-e0'
+    tlmm = running.cells('/soc/pinctrl@f000000', 'phandle')
+    smmu = running.cells('/soc/apps-smmu@15000000', 'phandle')
+    s7f = running.cells('/soc/ufshc@1d84000', 'qcom,vccq-parent-supply')
+    ant = running.cells(l8b + '/regulator-pmh0101-l8', 'phandle')
+    if len(tlmm) != 1 or len(smmu) != 1 or len(ant) != 1 or len(s7f) != 1 or \
+            running.prop(l8b, 'qcom,resource-name') != b'L8B_E0\0':
+        die('missing C.25 Peach power or PCIe wiring')
+    for path, name, expected in (
+        (radio, 'supported-ids', [0x110e]),
+        (radio, 'wlan-en-gpio', tlmm + [16, 0]),
+        (radio, 'qcom,sw-ctrl-gpio', tlmm + [18, 0]),
+        (radio, 'qcom,wlan-sw-ctrl-gpio', tlmm + [19, 0]),
+        (radio, 'wlan-host-sol-gpio', tlmm + [204, 0]),
+        (radio, 'wlan-dev-sol-gpio', tlmm + [205, 0]),
+        (radio, 'vdd-wlan-ant-share-supply', ant),
+        (radio, 'vdd-wlan-rfa2-supply', s7f),
+        (pcie, 'perst-gpio', tlmm + [102, 0]),
+        (pcie, 'iommu-map', [0, *smmu, 0x1400, 1, 0x100, *smmu, 0x1401, 1]),
+        ('/soc/cnss_audio_iommu_group0', 'qcom,iommu-geometry', [0, 0x18000000, 0, 0x98010000]),
+    ):
+        if running.cells(path, name) != expected:
+            die(f'PLZ110: unexpected {path} {name}')
+    info = Path(p.need('wlan0.permanent')).read_bytes().strip()
+    if not re.fullmatch(rb'Permanent address: (?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}', info):
+        die('C.25 did not return a permanent Wi-Fi address')
+    mac = bytes.fromhex(info.split()[-1].replace(b':', b'').decode())
+    if mac[0] & 3 or not any(mac) or mac == bytes.fromhex('2025ccacd0c9'):
+        die('unexpected permanent Wi-Fi address')
+    fw = out / 'fw'
+    for src, target in (('bdwlan.elf', 'bd_fairlady.elf'), ('regdb.bin', 'regdb_fairlady.bin')):
+        copy(p.need('odm/etc/wifi/peach/' + src), fw / target)
+    with (fw / 'wlan_mac.bin').open('xb') as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write(b'wlan0=' + mac.hex().encode() + b'\n')
+    if os.path.exists(p.path('wlan0.country')):
+        cc = Path(p.need('wlan0.country')).read_bytes().strip()
+        if re.fullmatch(rb'Wifi Country Code = [A-Z]{2}', cc):
+            (fw / 'wlan_country').write_bytes(cc[-2:])
+
+
 def fairlady(p, out):
     """C.25 keeps the DTB collection in vendor_boot. The running FDT
     includes Android's reservations and is only a check, never boot input."""
@@ -141,6 +188,41 @@ def fairlady(p, out):
         copy(p.need('odm/etc/wifi/peach/' + name), system / name)
     live = p.need('sys/firmware/fdt')
     running = Tree(Path(live).read_bytes())
+    action = '/soc/gpio-hall-sensor/oplus-magic-buttom'
+    if running.cells(action, 'gpios') != running.cells('/soc/pinctrl@f000000', 'phandle') + [97, 1] or \
+            running.cells(action, 'linux,code') != [735] or running.cells(action, 'debounce-interval') != [32]:
+        die('expected C.25 left key on GPIO 97')
+    arb = '/soc/arbiter@c400000'
+    bus1 = arb + '/spmi@c437000'
+    motor = bus1 + '/qcom,pmih010x@7/qcom,hv-haptics@f000'
+    if running.cells(arb, 'reg')[4:8] != [0, 0xc900000, 0, 0x400000] or \
+            running.cells(bus1, 'reg')[-4:] != [0, 0xc43b000, 0, 0x8000] or \
+            running.prop(motor, 'compatible') != b'qcom,hv-haptics\0' or \
+            running.cells(motor, 'reg') != [0xf000, 0xf100, 0xf200]:
+        die('unexpected C.25 PMIH010x wiring')
+    for prop, value in (('vibrator-type', 809), ('vmax-mv', 1260), ('lra-period-us', 5882),
+                        ('autores-en-delay-cycles', 20), ('autores-error-window', 1), ('brake-mode', 0)):
+        if running.cells(motor, 'qcom,' + prop) != [value]:
+            die(f'unexpected C.25 actuator {prop}')
+    if os.path.exists(p.path('wlan0.permanent')):
+        fairlady_peach(p, out, running)
+    if os.path.exists(p.path('gauge')):
+        bus = '/soc/qcom,qupv3_3_geni_se@19c0000/i2c@1980000'
+        fg = bus + '/bq27541-battery@55'
+        pins = '/soc/pinctrl@f000000/qupv3_se13_i2c_pins/qupv3_se13_i2c_'
+        active = []
+        for line, gpio in (('sda', 64), ('scl', 65)):
+            node = pins + line + '_active_oplus'
+            if running.prop(node + '/mux', 'pins') != f'gpio{gpio}\0'.encode():
+                die('unexpected C.25 gauge wiring')
+            active += running.cells(node, 'phandle')
+        if Path(p.need('gauge')).read_text().strip() != 'nfg8011b' or \
+                running.cells(fg, 'reg') != [0x55] or running.prop(fg, 'oplus,batt_nfg8011b') is None or \
+                running.cells(bus, 'pinctrl-0') != active or len(active) != 2 or \
+                running.cells(bus, 'qcom,clk-freq-out') != [100000] or \
+                running.prop('/aliases', 'i2c13') != bus.encode() + b'\0':
+            die('expected C.25 NFG8011B on SE13')
+        (out / 'gauge').write_text('nfg8011b\n')
     if running.cells('/soc/qcom,kgsl-3d0@3d00000', 'qcom,chipid') != [0x44050a01]:
         die('expected Adreno 840v2')
     # Mu's SM8850 PlatformSecLib preserves the display domains while

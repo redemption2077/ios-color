@@ -502,6 +502,8 @@ class Check(Sandbox):
                 ('/ {\n\tbuttons {\n\t\tpon = <0x100>;\n\t\tvolume-up = <0x18d>;\n\t};\n};\n', 'SPMI slave << 8'),
                 ('/ {\n\tbuttons {\n\t\tpon = <0x18d>;\n\t\tvolume-up = <0x18d>;\n\t};\n};\n', 'two peripherals'),
                 ('/ {\n\tbuttons {\n\t\tpon = <0x013>;\n\t\tvolume-down = <0x18d>;\n\t};\n};\n', None),
+                ('/ {\n\tbuttons {\n\t\tpon = <0x013>;\n\t\tvolume-down = <0x18d>;\n\t\taction-tlmm = <256>;\n\t};\n};\n', 'action-tlmm needs'),
+                ('/ {\n\tbuttons {\n\t\tpon = <0x013>;\n\t\tvolume-up-tlmm = <97>;\n\t\taction-tlmm = <97>;\n\t};\n};\n', 'action-tlmm needs'),
                 ('/ {\n\tbuttons {\n\t\tpon = <0x013>;\n\t\tvolume-down = <0x013>;\n\t};\n};\n', 'two peripherals'),
                 ('/ {\n\tbuttons {\n\t\tpon = <0x013>;\n\t\tvolume-up = <0x18c>;\n\t\tvolume-down = <0x18d>;\n\t};\n};\n', 'specify one GPIO'),
                 ('/ {\n\tbuttons {\n\t\tpon = <0x013>;\n\t};\n};\n', 'specify one GPIO')):

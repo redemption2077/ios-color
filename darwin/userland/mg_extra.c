@@ -334,8 +334,32 @@ island(int wait, const char *prefs)
 			}
 		}
 	}
-	island_moved = r == 0 || stale || !had_bool;
-	if (r == 1 && !stale && had_bool && !cell_changed && !pearl_changed && !als_changed && !tier_changed) {
+	/* SpringBoardUI asks about a momentary button and a latched switch
+	 * separately. Only announce the button after its GPIO is available. */
+	int action_changed = 0;
+	unsigned action = 0;
+	size_t action_size = sizeof(action);
+	char board[24] = "";
+	size_t board_size = sizeof(board);
+	if (sysctlbyname("hw.board.name", board, &board_size, NULL, 0) == 0 && strcmp(board, "fairlady") == 0 &&
+	    sysctlbyname("hw.hakios_action_button", &action, &action_size, NULL, 0) == 0) {
+		CFMutableDictionaryRef extra = extra_of(cache);
+		CFStringRef button = CFSTR("cT44WE1EohiwRzhsZ8xEsw"); /* RingerButtonCapability */
+		CFStringRef toggle = CFSTR("hx2qJfJRLZ9Sseb37IcQow"); /* ringer-switch */
+		if (action && (CFDictionaryGetValue(extra, button) != kCFBooleanTrue ||
+		    CFDictionaryGetValue(extra, toggle) != kCFBooleanFalse)) {
+			CFDictionarySetValue(extra, button, kCFBooleanTrue);
+			CFDictionarySetValue(extra, toggle, kCFBooleanFalse);
+			action_changed = 1;
+		} else if (!action && CFDictionaryGetValue(extra, button) == kCFBooleanTrue &&
+		    CFDictionaryGetValue(extra, toggle) == kCFBooleanFalse) {
+			CFDictionaryRemoveValue(extra, button);
+			CFDictionaryRemoveValue(extra, toggle);
+			action_changed = 1;
+		}
+	}
+	island_moved = r == 0 || stale || !had_bool || action_changed;
+	if (r == 1 && !island_moved && !cell_changed && !pearl_changed && !als_changed && !tier_changed) {
 		printf("mg_extra: island: %s is already %lld, DeviceSupportsDynamicIsland already true\n", ISLAND_SUBKEY, model);
 		return 1;
 	}

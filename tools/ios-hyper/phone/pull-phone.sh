@@ -6,7 +6,7 @@
 # chip and GPU, the sensor hub's files, the audio DSP's calibration database, the phone's own calibration and Wi-Fi address, the modem's file-system
 # partitions, the UEFI partition (its drivers), HyperOS' boot partition (its verification block) and the device tree.
 #
-# READ ONLY: nothing is written on the phone (every command is a cat or a tar of what is there). OUT keeps the phone's
+# READ ONLY: nothing is written on the phone. OUT keeps the phone's
 # paths; then: python3 tools/ios-hyper/phone/arrange-phone-files.py OUT ARRANGED.
 # What is in OUT is Xiaomi's, Qualcomm's and your phone's own: keep it on your computer, never publish it.
 set -euo pipefail
@@ -56,6 +56,18 @@ if [ "$DEVICE" = fairlady ]; then
 			{ echo "pull-phone.sh: short $part" >&2; exit 1; }
 	done
 	su_ 'cat /sys/firmware/fdt' > "$OUT/sys/firmware/fdt"
+	# The I2C driver name is generic. Keep only the identified gauge model.
+	if su_ 'cat /proc/devinfo/gauge' | grep -Eiq '^Device version:[[:space:]]+nfg8011b[[:space:]]*$'; then
+		printf 'nfg8011b\n' > "$OUT/gauge"
+	fi
+	# C.25 uses NV, not Xiaomi's persist/wlan file. The regular interface
+	# address is randomized per network. Only accept the permanent one.
+	if [ "$(su_ 'cat /sys/class/net/wlan0/device/vendor /sys/class/net/wlan0/device/device' | tr -d '\r\n')" = 0x17cb0x110e ]; then
+		su_ 'ethtool -P wlan0' > "$OUT/wlan0.permanent"
+		su_ 'cmd wifi get-country-code' > "$OUT/wlan0.country"
+	else
+		echo "pull-phone.sh: Peach not enumerated. Turn on Wi-Fi in ColorOS and pull again to include it." >&2
+	fi
 	[ "$(prop ro.boot.slot_suffix)" = "$slot" ] || exit 1
 	printf '%s %s %s\n' PLZ110 "$(prop ro.build.version.ota)" "$slot" > "$OUT/SOURCE.txt"
 	echo "pull-phone.sh: PLZ110 C.25 $slot, firmware and live device tree in $OUT"

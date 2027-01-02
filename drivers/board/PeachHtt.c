@@ -16,6 +16,14 @@ const PeachHttPeer *peach_htt_peer(const PeachHtt *h, unsigned vdev, const unsig
     return NULL;
 }
 unsigned peach_htt_extra_vdevs;  /* (HakiOS) peer maps of vdevs 1-3 accepted (AirDrop's) */
+/* PLZ110 C.25 negotiates 3.149. Its firmware returns WAL ids too
+ * (MGMT HOST4 15 -> 0). OnePlus dp_htt.c:htt_srng_setup leaves
+ * response_required clear, like the captured 3.143 stream. */
+static int native_sring_setup(const PeachHtt *h)
+{
+    return h->major == 3 && (h->minor == 143 || h->minor == 149);
+}
+
 static int peer_message(PeachHtt *h, const unsigned char *p, size_t n)
 {
     unsigned type = p[0], map = type == 3 || type == 0x1e, v2 = type >= 0x1e;
@@ -137,7 +145,7 @@ void peach_htt_receive(PeachHtt *h, const void *packet, size_t n)
          * ring 3, and RXDMA rings 0/7 to WAL ring 2, before building DONE.
          * DONE also carries the radio's zero-based pdev. Match these
          * target IDs while retaining the requested wire IDs. */
-        if (h->minor == 143) {
+        if (native_sring_setup(h)) {
             if (reply_pdev) reply_pdev--;
             if (reply_id == 5) reply_id = 3;
             else if (reply_id == 15) reply_id = 0; /* observed HOST4/MGMT completion */
@@ -269,7 +277,7 @@ int peach_htt_setup_ring(PeachHtt *h, const PeachHttRing *r)
     /* This phone's complete native HTT setup stream leaves response_required
      * clear for every ring. Do not insert a completion wait into that sequence.
      * Frame reception is still required to prove the resulting RX path. */
-    unsigned no_reply = h->minor == 143;
+    unsigned no_reply = native_sring_setup(h);
     command[12] = no_reply ? 0 : 1u << 19;
     if (no_reply && r->id == 0 && r->type == PeachHttSwToHw) {
         /* This ring is filled by firmware. Native RXMAC setup retains

@@ -4509,12 +4509,20 @@ hakios_peach_init(void)
 {
 	uint32_t on = 0, peach_on = 0, steps = 0;
 
-	if (hakios_board_named("fairlady") && !hakios_board_has(HAKIOS_HAS_WIFI_PEACH)) return;
 	(void)PE_parse_boot_argn("nw", &on, sizeof(on));
 	(void)PE_parse_boot_argn("peach", &peach_on, sizeof(peach_on));
 	(void)PE_parse_boot_argn("pcie", &steps, sizeof(steps));
 	if (peach_on == 0 && steps == 0) {
 		return;
+	}
+	if (hakios_board_named("fairlady")) {
+		extern bool hakios_pk_wanted(void);
+		uint8_t own[6];
+		if (!hakios_board_has(HAKIOS_HAS_WIFI_PEACH) || !hakios_pk_wanted() ||
+		    !hakios_plz_peach_address(own)) {
+			nw_note("nw: fairlady needs the native Peach backend and the phone's permanent address\n");
+			return;
+		}
 	}
 	nw_note("nw: the peach radio on PCIe 0 (nw=%u, peach=%u, pcie=%u); its runtime is %s this kernel\n", on, peach_on, steps,
 	    nw_runtime_present() ? "in" : "NOT in");

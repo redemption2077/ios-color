@@ -155,7 +155,7 @@ BOARD_SCHEMA = {
     'speaker': {'sda': (int, True), 'scl': (int, True), 'addresses': ([int], True), 'interrupts': ([int], True),
                 'sound_pins': ([int], True), 'sound_function': (int, True), 'tdm': (int, False)},
     'buttons': {'pon': (int, True), 'volume_up': (int, False), 'volume_up_tlmm': (int, False), 'pon_name': (str, False),
-                'volume_up_name': (str, False), 'volume_down': (int, False)},
+                'volume_up_name': (str, False), 'volume_down': (int, False), 'action_tlmm': (int, False)},
     'rtc': {'peripheral': (int, True), 'name': (str, False)},
     'adsp': {'firmware': (str, True), 'memory': (int, True), 'memory_size': (int, True),
              'charge_counter_divisor': (int, False)},
@@ -807,6 +807,9 @@ def load(problems=None):
                 problems.add(f'{rel} [buttons]', 'volume_up_name cannot label a volume_down pin')
             if 'volume_up_tlmm' in keys and not 0 < keys['volume_up_tlmm'] < 256:
                 problems.add(f'{rel} [buttons]', f'volume_up_tlmm = {keys["volume_up_tlmm"]}: a TLMM pin, 1 to 255')
+            if 'action_tlmm' in keys and (not 0 < keys['action_tlmm'] < 256 or
+                                          keys['action_tlmm'] == keys.get('volume_up_tlmm') or 'pins' not in soc):
+                problems.add(f'{rel} [buttons]', 'action_tlmm needs its own TLMM pin (1 to 255) and [pins] in soc.dtsi')
             for key in [k for k in ('pon', 'volume_up', 'volume_down') if k in keys]:
                 # slave << 8 | peripheral: sixteen slaves on the bus, and no peripheral 0 for a key
                 if not 0 < keys[key] <= 0xfff or keys[key] & 0xff == 0:
@@ -1116,7 +1119,7 @@ def table_text(socs, boards):
         keys = board.get('buttons')
         if keys:
             names = ''.join(f', .{key} = {c_string(keys[key])}' for key in ('pon_name', 'volume_up_name') if key in keys)
-            tlmm = f', .volume_up_tlmm = {keys["volume_up_tlmm"]}' if 'volume_up_tlmm' in keys else ''
+            tlmm = ''.join(f', .{key} = {keys[key]}' for key in ('volume_up_tlmm', 'action_tlmm') if key in keys)
             pin = 'volume_down' if 'volume_down' in keys else 'volume_up'
             out.append(f'\t\t.buttons = {{ .pon = {keys["pon"]:#05x}, .{pin} = {keys.get(pin, 0):#05x}{tlmm}{names} }},')
         clock = board.get('rtc')

@@ -129,13 +129,13 @@ static struct hakios_spmi arb;
 #define PTN_MMAP_FIFO           0xa0            /* [7] there is a FIFO, [6:0] of so many times 64 bytes (less one) */
 #define  MMAP_FIFO_EXISTS       0x80
 
-#define LRA_PERIOD_US           5714
+static uint32_t lra_period_us = 5714;           /* pandora, 175 Hz */
 #define VIBRATION_MV            1250
 #define TAP_MV                  3600            /* the most ever written, but for haptic_mv */
 #define TAP_MV_MOST             6000            /* ... which may be this: HyperOS's own go to 8000 on this motor */
 static uint32_t tap_mv = TAP_MV, brakes = 0;    /* haptic_mv, haptic_brake */
 #define VMAX_CODE(mv)           ((uint8_t)((mv) / 50))
-#define AUTORES_CFG             (10 << 2 | 1)   /* after 10 half periods, within 25 % */
+static uint8_t autores_cfg = 10 << 2 | 1;       /* after 10 half periods, within 25 % */
 
 #define BRAKE_PERIODS           2
 #define FIFO_LEAST              8       /* samples: a tap of fewer is made as long with silence (HyperOS's shortest that are known to play have 4) */
@@ -423,6 +423,10 @@ module_answers(void)
 	stage = hot_stage();
 	hot_guards = hot.found && stage == 0;
 	say("haptic: the PMIC's temperature alarm: %s, stage %u\n", hot.found ? "read" : "not found", stage);
+	if (hakios_board_named("fairlady") && (!hot_guards || c[0] != 1 || p[0] != 1 || b[1] != 1 || b[0] != 1)) {
+		say("haptic: need the C.25 revision and a clear PMIH010x temperature alarm\n");
+		return false;
+	}
 	return c[1] == HAP530 && p[1] == HAP530;
 }
 
@@ -556,7 +560,7 @@ play_tap(unsigned periods, unsigned weaker)
 {
 	uint8_t sample = weakened(0x7f, weaker);
 
-	if (!motor_stop() || !put(&cfg, CFG_AUTORES, AUTORES_CFG) || !set_vmax(tap_mv) || !put(&ptn, PTN_FIFO_PLAY_RATE, 0) ||
+	if (!motor_stop() || !put(&cfg, CFG_AUTORES, autores_cfg) || !set_vmax(tap_mv) || !put(&ptn, PTN_FIFO_PLAY_RATE, 0) ||
 	    !put(&ptn, PTN_MEM_OP_ACCESS, 1) || !put(&ptn, PTN_MEM_OP_ACCESS, 0)) {
 		return false;
 	}
@@ -585,7 +589,7 @@ play_on(unsigned weaker)
 {
 	uint64_t deadline;
 
-	if (!motor_stop() || !put(&cfg, CFG_AUTORES, 0x80 | AUTORES_CFG) || !set_vmax(VIBRATION_MV) ||
+	if (!motor_stop() || !put(&cfg, CFG_AUTORES, 0x80 | autores_cfg) || !set_vmax(VIBRATION_MV) ||
 	    !put(&ptn, PTN_DIRECT_PLAY, weakened(0xff, weaker)) || !put(&cfg, CFG_FAULT_CLR, FAULT_CLR_ALL)) {
 		return false;
 	}
@@ -601,9 +605,9 @@ set_up(void)
 {
 	uint8_t fifo = 0;
 
-	if (!put(&cfg, CFG_SPMI_PLAY, 0) || !put(&cfg, CFG_TLRA_OL_HIGH, (LRA_PERIOD_US / 5) >> 8) ||
-	    !put(&cfg, CFG_TLRA_OL_LOW, (LRA_PERIOD_US / 5) & 0xff) || !put(&cfg, CFG_DRV_DUTY, 0xc0 | 2 << 3 | 5) ||
-	    !put(&cfg, CFG_ZX_WIND, 3 << 4 | 2) || !put(&cfg, CFG_AUTORES, 0x80 | AUTORES_CFG) || !put(&cfg, CFG_RAMP_DN_CFG2, 1) ||
+	if (!put(&cfg, CFG_SPMI_PLAY, 0) || !put(&cfg, CFG_TLRA_OL_HIGH, (lra_period_us / 5) >> 8) ||
+	    !put(&cfg, CFG_TLRA_OL_LOW, (lra_period_us / 5) & 0xff) || !put(&cfg, CFG_DRV_DUTY, 0xc0 | 2 << 3 | 5) ||
+	    !put(&cfg, CFG_ZX_WIND, 3 << 4 | 2) || !put(&cfg, CFG_AUTORES, 0x80 | autores_cfg) || !put(&cfg, CFG_RAMP_DN_CFG2, 1) ||
 	    !put(&cfg, CFG_VMAX, VMAX_CODE(VIBRATION_MV))) {
 		return false;
 	}
@@ -617,7 +621,7 @@ set_up(void)
 	if (!put(&cfg, CFG_EN_CTL, 0x80)) {
 		return false;
 	}
-	say("haptic: the module is set up: period %u us, %u mV for a vibration, %u mV for a tap, the FIFO as %#x\n", LRA_PERIOD_US,
+	say("haptic: the module is set up: period %u us, %u mV for a vibration, %u mV for a tap, the FIFO as %#x\n", lra_period_us,
 	    VIBRATION_MV, tap_mv, fifo & MMAP_FIFO_EXISTS ? fifo : MMAP_FIFO_EXISTS | (8192 / 64 - 1));
 	return true;
 }
@@ -668,7 +672,7 @@ test(void)
 #define PITCH_HEARD             1440            /* the pitch is that of its first 30 ms (48000 samples a second) */
 #define DULL_HZ                 130             /* a tap of a lower pitch than this is a dull one */
 #define PERIODS_MOST            8               /* the longest tap a boot-arg may ask for */
-#define TAP_ENDS_US             ((PERIODS_MOST + BRAKE_PERIODS + 2) * LRA_PERIOD_US)    /* any tap is over by then */
+#define TAP_ENDS_US             ((PERIODS_MOST + BRAKE_PERIODS + 2) * lra_period_us)    /* any tap is over by then */
 #define RELEVEL_US              12000           /* a vibration's strength followed this often, */
 #define RELEVEL_STEP            4               /* in steps of 1 dB at least */
 #define HEAT_MAX_US             6000000         /* vibration in all, paid back at half of the time that passes */
@@ -893,7 +897,7 @@ haptic_thread(__unused void *parameter, __unused wait_result_t result)
 	}
 	cfg.write = hakios_spmi_map_write(&arb, cfg.channel);
 	ptn.write = hakios_spmi_map_write(&arb, ptn.channel);
-	if (!set_up()) {
+	if (!guard_call || !cfg.write || !ptn.write || !set_up()) {
 		goto out;
 	}
 	if (level == 6) {
@@ -936,6 +940,15 @@ hakios_haptic_pmih_init(void)
 	}
 	if (PE_parse_boot_argn("haptic_mv", &tap_mv, sizeof(tap_mv))) {
 		tap_mv = tap_mv < VIBRATION_MV ? VIBRATION_MV : tap_mv > TAP_MV_MOST ? TAP_MV_MOST : tap_mv;
+	}
+	if (hakios_board_named("fairlady")) {
+		/* PLZ110, actuator 809: C.25 uses 5882 us and a 20-half-cycle
+		 * auto-resonance delay. Its 1260 mV steady limit rounds down
+		 * to 1250 mV. Stock FIFO effects use 3600 mV at most. */
+		lra_period_us = 5882;
+		autores_cfg = 20 << 2 | 1;
+		tap_mv = MIN(tap_mv, TAP_MV);
+		brakes = 0;
 	}
 	if (kernel_thread_start(haptic_thread, NULL, &thread) == KERN_SUCCESS) {
 		thread_deallocate(thread);

@@ -27,6 +27,23 @@ static const struct hakios_board *found;
 static bool looked;
 static uint32_t available;
 
+/* C.25 contains both AA616 and AC285 nodes. Mu passes the selected one. */
+static bool
+plz110_aa616(void)
+{
+	DTEntry chosen;
+	const void *data;
+	unsigned int length;
+	uint32_t selected;
+
+	if (SecureDTLookupEntry(NULL, "/chosen", &chosen) != kSuccess ||
+	    SecureDTGetProperty(chosen, "fairlady-aa616", &data, &length) != kSuccess || length != sizeof(selected)) {
+		return false;
+	}
+	memcpy(&selected, data, sizeof(selected));
+	return selected == 1;
+}
+
 /* Read the actual KGSL variant carried over from ABL. In particular, the
  * other C.25 base trees identify an 840 r0, not the driver's 840v2. */
 static bool
@@ -73,8 +90,14 @@ hakios_board(void)
 			if (loader_named(hakios_boards[i].name)) {
 				found = &hakios_boards[i];
 				uint32_t mask = found->features;
-				if (strcmp(found->name, "fairlady") == 0 && !plz110_gen8_profile())
-					mask &= ~(uint32_t)HAKIOS_HAS_GPU_GEN8;
+				if (strcmp(found->name, "fairlady") == 0) {
+					if (!plz110_gen8_profile()) {
+						mask &= ~(uint32_t)HAKIOS_HAS_GPU_GEN8;
+					}
+					if (!plz110_aa616()) {
+						mask &= ~(uint32_t)HAKIOS_HAS_DISPLAY_SCAN;
+					}
+				}
 				available = mask;
 				break;
 			}

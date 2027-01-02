@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 #include "board/thermal_core.h"
+#include "board/fairlady/Gen8Profile.h"
 
 static int failures, checks;
 #define CHECK(cond, ...) do { checks++; if (!(cond)) { failures++; printf("FAIL %s:%d: %s: ", __FILE__, __LINE__, #cond); \
@@ -15,6 +16,17 @@ main(void)
 	const struct th_policy p = { 700, 620, 950 };
 	int32_t r[4] = { TH_NONE, 455, 712, TH_NONE };
 	uint32_t s;
+
+	/* PLZ110 C.25: Gen8 speed indices are different from Xiaomi's. */
+	static const unsigned opp[][3] = { {0, 0, 0}, PLZ_G8_OPPS };
+	CHECK(opp[PLZ_G8_START_INDEX][0] == 422000000 && opp[PLZ_G8_LIMIT_INDEX][0] == 726000000,
+	    "fairlady starts at 422 MHz with a 726 MHz ceiling");
+	CHECK(plz_g8_guard(0, 549) == 0 && plz_g8_guard(0, 550) == 1, "first warm step");
+	CHECK(plz_g8_guard(1, 580) == 2 && plz_g8_guard(0, 600) == 4, "hot steps, including a fast rise");
+	CHECK(plz_g8_guard(4, 580) == 4 && plz_g8_guard(4, 579) == 2, "cooling from 60 C");
+	CHECK(plz_g8_guard(2, 560) == 2 && plz_g8_guard(2, 559) == 1, "cooling from 58 C");
+	CHECK(plz_g8_guard(1, 530) == 1 && plz_g8_guard(1, 529) == 0, "cooling from 55 C");
+	CHECK(PLZ_G8_LIMIT_INDEX - plz_g8_guard(0, 0) == PLZ_G8_START_INDEX, "invalid sensor coverage");
 
 	/* the sensor's word */
 	CHECK(th_tsens_tenths(TSENS_VALID | 455) == 455, "%d", th_tsens_tenths(TSENS_VALID | 455));

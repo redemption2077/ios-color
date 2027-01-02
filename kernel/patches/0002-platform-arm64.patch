@@ -2382,7 +2382,7 @@ diff --git a/osfmk/prng/prng_random.c b/osfmk/prng/prng_random.c
 diff --git a/pexpert/arm/pe_bootargs.c b/pexpert/arm/pe_bootargs.c
 --- a/pexpert/arm/pe_bootargs.c
 +++ b/pexpert/arm/pe_bootargs.c
-@@ -3,10 +3,121 @@
+@@ -3,10 +3,126 @@
   */
  #include <pexpert/pexpert.h>
  #include <pexpert/boot.h>
@@ -2409,6 +2409,11 @@ diff --git a/pexpert/arm/pe_bootargs.c b/pexpert/arm/pe_bootargs.c
 +	const char *board;
 +	const char *args;
 +} hakios_bootargs_defaults[] = {
++	/* PLZ110 C.25: the loader supplies storage, thermal, touch and radio opt-ins. */
++	{ "fairlady",
++	  "gpu=1 metal=1 metal_m2v=1 gpu8_speed=9 gpu_irq=0 gpu8_preempt=0 "
++	  "fb_double=1 fbscale=2 fb_direct=1 fb_scan=1 fb_hz=120 backlight=2 backlight_dma=1 "
++	  "m2v_tele=0 m2v_block=16 m2v_pools=96" },
 +	{ "popsicle",
 +	  "gpu=1 metal=1 metal_m2v=1 fb_double=1 fbscale=2 backlight=2 backlight_dma=1 vbat=1 wifi=0 park_small=0 "
 +	  "gpu8_speed=14 adsp=1 spk=1 adsp_mic_ios=1 haptic=5 sensors=0 touchscreen=1 battery=0 launchd_unsecure_cache=1 "

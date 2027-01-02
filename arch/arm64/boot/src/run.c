@@ -504,8 +504,7 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 	dt_prop_u32(&w, "fairlady-kgsl-chip", plz_window->kgsl_chip);
 	dt_prop_u32(&w, "fairlady-kgsl-profile", plz_window->kgsl_profile);
 	dt_prop_u32(&w, "fairlady-aa616", plz_window->inputs == PLZ_AA616);
-	/* Published only by the image with the additional AA616 checks.
-	 * No unrestricted SPMI writer in the board's generic spmi node. */
+	/* Only the selected AA616 passes the checks for the S3910 power GPIO. */
 	if (plz_window->inputs == PLZ_AA616)
 		dt_prop_u32(&w, "fairlady-s3910-power", 0x390);
 	/* The FDT gate verifies the seven TSENS ranges. XNU itself takes the

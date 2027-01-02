@@ -183,8 +183,8 @@ hakios_drivers_init(void)
 	if (CONFIG_HAPTIC_CS40L26) {
 		hakios_haptic_cs40l26_init();  /* (popsicle) haptic=N: its CS40L26 (feature haptic-cs40l26; it checks the board) */
 	}
-	if (CONFIG_HAPTIC_PMIH010X) {
-		hakios_haptic_pmih_init();     /* (pandora) haptic=N: its PMIC's haptics module (feature haptic-pmih010x; it checks the board) */
+	if (CONFIG_HAPTIC_PMIH010X && (!fairlady || hakios_plz_thermal_ready())) {
+		hakios_haptic_pmih_init();     /* haptic=N: PMIH010x on pandora and fairlady */
 	}
 	if (CONFIG_IMU_LSM6DSO) {
 		hakios_imu_init();  /* boot-arg sensors=N: the motion sensor, the phone's orientation */
@@ -192,7 +192,11 @@ hakios_drivers_init(void)
 	if (CONFIG_TORCH) {
 		hakios_torch_init();  /* boot-arg torch=N: the flashlight */
 	}
-	if (!fairlady) {
+	if (fairlady) {
+		if (hakios_plz_thermal_ready()) {
+			hakios_soccp_battery_init(); /* gauge=1: SE13 only, no SoCCP or voltage estimator */
+		}
+	} else {
 		hakios_vbat_init();  /* boot-arg vbat=1: popsicle's battery level from its voltage (after the buttons' SPMI lock exists) */
 		hakios_usbmux_init(); /* SM8850 DWC3 Apple Mode 1 (0x05AC:0x12A8) /dev/hakios-usbmux */
 		if (hakios_board_named("pandora")) {

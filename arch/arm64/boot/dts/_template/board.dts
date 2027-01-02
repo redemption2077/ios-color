@@ -65,6 +65,7 @@
 		// volume-up-name = "GPIO6 of the PM8350";
 		// volume-up-tlmm = <101>;      // alternate volume-up input on the SoC
 		// volume-down = <0x18d>;       // instead of volume-up or volume-up-tlmm when RESIN is volume up
+		// action-tlmm = <97>;          // optional active-low Action key, a separate TLMM input
 	// };
 
 	// The PMIC's real-time clock: a count of seconds that runs on while the phone is off, read once at boot

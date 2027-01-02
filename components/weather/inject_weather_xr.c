@@ -1,5 +1,6 @@
 /*
- * inject_weather_xr.c: /hakios/lib/libhakios-weather-xr.dylib, injected into Weather.
+ * inject_weather_xr.c: /hakios/lib/libhakios-weather-xr.dylib, used by Weather
+ * and the Astronomy wallpaper on PLZ110.
  *
  * Scrolling Weather down to the Moon/Astronomy card initializes NUNIAstronomyVistaView,
  * which sets CAMetalLayer.pixelFormat to an extended-range format (552..555: BGRA10_XR /
@@ -12,6 +13,8 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 enum {
 	HAKIOS_MTL_BGRA8_UNORM      = 80,
@@ -39,6 +42,11 @@ static void hook_set_pixel_format(id self, SEL _cmd, unsigned long fmt)
 __attribute__((constructor))
 static void weather_xr_fix_init(void)
 {
+	/* AegirPoster asserts on a failed pipeline without printing the
+	 * Metal error. Keep the error, without dumping frames or shaders. */
+	if (getprogname() && strcmp(getprogname(), "AegirPoster") == 0) {
+		setenv("NMB_LOG_STDERR", "1", 0);
+	}
 	Class cls = objc_getClass("CAMetalLayer");
 	if (cls == Nil) {
 		return;

@@ -27,6 +27,7 @@
 #define HAKIOS_BUTTON_VOLUME_UP 2
 #define HAKIOS_BUTTON_VOLUME_DOWN 3
 #define HAKIOS_BUTTON_HOME     4
+#define HAKIOS_BUTTON_ACTION   5
 
 struct hakios_touch {
 	uint64_t time;                  /* mach_absolute_time() when the sample was posted */

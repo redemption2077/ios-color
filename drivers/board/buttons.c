@@ -56,6 +56,7 @@
 #include <mach/mach_types.h>
 #include <pexpert/pexpert.h>
 #include <sys/board/input.h>
+#include <sys/sysctl.h>
 #include <sys/systm.h>
 
 #include "kernel.h"
@@ -83,6 +84,9 @@ static vm_offset_t tlmm;
 #define HAKIOS_TLMM tlmm
 #include "tlmm.h"
 static unsigned volume_up_tlmm;
+static unsigned action_tlmm, action_available;
+SYSCTL_UINT(_hw, OID_AUTO, hakios_action_button, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &action_available, 0, "A separate momentary Action button is being polled");
 
 static struct hakios_spmi arb;
 /* PLZ110: an ambiguous or foreign V8 channel must never be used. */
@@ -239,7 +243,8 @@ static struct button {
 	uint32_t        presses;
 } power = { .name = "power", .record = HAKIOS_BUTTON_LOCK },
     volume_up = { .name = "volume up", .record = HAKIOS_BUTTON_VOLUME_UP },
-    volume_down = { .name = "volume down", .record = HAKIOS_BUTTON_VOLUME_DOWN };
+    volume_down = { .name = "volume down", .record = HAKIOS_BUTTON_VOLUME_DOWN },
+    action = { .name = "action", .record = HAKIOS_BUTTON_ACTION };
 
 /* Keep debounce state, release recovery and HID events attached to the logical key. */
 static struct button *resin_key = &volume_down, *gpio_key = &volume_up;
@@ -310,6 +315,19 @@ button_look(struct button *b, bool pressed)
 	char when[64];
 
 	b->last = pressed;
+	if (b == &action) {
+		/* C.25 gpio-keys samples a 32 ms stable level. This is independent
+		 * of the long-press interval, which belongs to SpringBoard. */
+		static uint64_t edge;
+		uint64_t elapsed;
+		if (!steady) {
+			edge = now;
+		}
+		absolutetime_to_nanoseconds(now - edge, &elapsed);
+		if (elapsed < 32 * NSEC_PER_MSEC) {
+			return;
+		}
+	}
 	if (!b->usable || !steady) {
 		return;
 	}
@@ -371,6 +389,9 @@ buttons_poll(void)
 	const char *problem;
 	uint8_t status;
 
+	if (action.usable) {
+		button_look(&action, !gpio_get(action_tlmm));
+	}
 	if (power.usable || resin_key->usable) {
 		problem = spmi_read(&pon, REG_RT_STATUS, &status, 1);
 		if (problem == NULL) {
@@ -596,6 +617,19 @@ buttons_thread(void *parameter, __unused wait_result_t result)
 	if (steps < 5) {
 		goto out;
 	}
+	if (action_tlmm != 0) {
+		/* Observe only. Leave a pin configured for output or a different
+		 * function to its owner. A held key must be released first. */
+		uint32_t cfg = rd(GPIO_CFG(action_tlmm));
+		if ((cfg & (CFG_OUTPUT | CFG_FUNCTION(15))) == 0 &&
+		    (!(cfg & GPIO_EGPIO_PRESENT_BIT) || (cfg & GPIO_EGPIO_ENABLE_BIT))) {
+			action.last = !gpio_get(action_tlmm);
+			action.live = !action.last;
+			action.usable = true;
+			action_available = 1;
+		}
+		printf("buttons: action GPIO %u, config %#x, available %u\n", action_tlmm, cfg, action_available);
+	}
 
 	printf("buttons: step 5: watching%s%s%s, every %u ms: power is the side button\n", power.usable ? " power" : "",
 	    volume_up.usable ? " volume-up" : "", volume_down.usable ? " volume-down" : "", POLL_MS);
@@ -607,10 +641,11 @@ buttons_thread(void *parameter, __unused wait_result_t result)
 			say_summary();
 		}
 		if (bus.failed >= 1000 && bus.failed * 2 > bus.reads) {
+			action_available = 0;
 			printf("buttons: more than half of %llu reads have failed: giving up\n", bus.reads);
 			/* a key that was held when the reads stopped is let go: nobody will see it released any more, and Darwin
 			 * would keep the side or volume button held for the rest of the run */
-			struct button *keys[] = { &power, &volume_down, &volume_up };
+			struct button *keys[] = { &power, &volume_down, &volume_up, &action };
 			for (unsigned k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
 				if (keys[k]->down) {
 					keys[k]->down = false;
@@ -667,9 +702,15 @@ hakios_buttons_init(void)
 		pin.name = "volume down's GPIO";
 	}
 	strict_v8 = hakios_board_named("fairlady");
-	if (board->buttons.volume_up_tlmm != 0 && board->pins.tlmm != 0) {
-		volume_up_tlmm = board->buttons.volume_up_tlmm;
+	if ((board->buttons.volume_up_tlmm || board->buttons.action_tlmm) && board->pins.tlmm) {
 		tlmm = ml_io_map(board->pins.tlmm, TLMM_SIZE);
+		if (!tlmm && board->buttons.volume_up_tlmm) {
+			return;
+		}
+		if (tlmm) {
+			volume_up_tlmm = board->buttons.volume_up_tlmm;
+			action_tlmm = board->buttons.action_tlmm;
+		}
 	}
 	if (board->buttons.pon_name != NULL) {
 		pon.name = board->buttons.pon_name;

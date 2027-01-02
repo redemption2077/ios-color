@@ -2,14 +2,35 @@
 
 / {
 	name = "sm8850";
-	description = "SM8850 (Kaanapali), fairlady bring-up subset";
+	description = "SM8850 (Kaanapali)";
 
-	// Run107 owner and mapping tables, bus 0 only. No PMIC write aperture.
+	// The C.25 GCC, DISPCC, dsi_ctrl and mdp_intf_base addresses.
+	// The AHB gate and GDSC offsets are shared with the other SM8850s.
+	clocks {
+		gcc = <0x00100000>;
+		gcc-disp-ahb-cbcr = <0x27004>;
+		dispcc = <0x09ba2000>;
+		dispcc-mdss-gdscr = <0x9000>;
+		dispcc-mdss-ahb-cbcr = <0x80c4>;
+	};
+	display {
+		dsi0 = <0x09ac0000>;
+		intf1 = <0x0998f000>;
+	};
+
+	pins {
+		tlmm = <0x0f100000>;
+	};
+
+	// PMIC arbiter v8. PMIH010x is on bus 1. Each driver checks its own
+	// peripheral, channel and owner before mapping a write channel.
 	spmi {
 		core = <0x0c400000>;
 		channel-map = <0x0c403000>;
 		cnfg = <0x0c42a000>;
+		cnfg-bus1 = <0x0c43b000>;
 		observer = <0x0c4c0000>;
+		channels = <0x0c900000>;
 		ee = <0>;
 	};
 

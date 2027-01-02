@@ -801,6 +801,9 @@ extern void IOHIDEventSetIntegerValue(IOHIDEventRef event, uint32_t field, CFInd
 #define HID_PAGE_DESKTOP                0x01
 #define HID_USAGE_KEYBOARD              0x06
 #define HID_PAGE_CONSUMER               0x0c
+#define HID_PAGE_TELEPHONY              0x0b
+#define HID_USAGE_RINGER_BUTTON         0x2d    /* momentary, SBActionHardwareButton */
+#define HID_USAGE_RINGER_SWITCH         0x2e    /* latched */
 #define HID_USAGE_CONSUMER_CONTROL      0x01
 #define HID_USAGE_POWER                 0x30    /* the lock button */
 #define HID_USAGE_MENU                  0x40    /* the home button */
@@ -1117,9 +1120,10 @@ static uint32_t buttons_held;           /* one bit for each button (HAKIOS_BUTTO
 static void
 send_button(IOHIDServiceClientRef buttons, const struct hakios_touch *t)
 {
+	bool action = t->finger == HAKIOS_BUTTON_ACTION;
 	uint32_t usage = t->finger == HAKIOS_BUTTON_LOCK ? HID_USAGE_POWER : t->finger == HAKIOS_BUTTON_HOME ? HID_USAGE_MENU :
 	    t->finger == HAKIOS_BUTTON_VOLUME_UP ? HID_USAGE_VOLUME_UP : t->finger == HAKIOS_BUTTON_VOLUME_DOWN ?
-	    HID_USAGE_VOLUME_DOWN : 0;
+	    HID_USAGE_VOLUME_DOWN : action ? HID_USAGE_RINGER_BUTTON : 0;
 	IOHIDEventRef event;
 
 	if (usage == 0) {
@@ -1133,7 +1137,11 @@ send_button(IOHIDServiceClientRef buttons, const struct hakios_touch *t)
 	} else {
 		buttons_held &= ~(1u << t->finger);
 	}
-	event = IOHIDEventCreateKeyboardEvent(NULL, t->time, HID_PAGE_CONSUMER, usage, t->type == HAKIOS_BUTTON_DOWN, 0);
+	event = IOHIDEventCreateKeyboardEvent(NULL, t->time, action ? HID_PAGE_TELEPHONY : HID_PAGE_CONSUMER,
+	    usage, t->type == HAKIOS_BUTTON_DOWN, 0);
+	if (event == NULL) {
+		return;
+	}
 	IOHIDEventSetIntegerValue(event, FIELD_IS_BUILT_IN, 1);
 	IOHIDVirtualServiceClientDispatchEvent(buttons, event);
 	CFRelease(event);
@@ -1206,8 +1214,6 @@ press_lock_button(IOHIDServiceClientRef buttons, uint64_t time)
  * system's sounds were muted. The Xiaomi has no such switch: "ring" is said once, as a switch says where it stands
  * (held down, as long as it is on ring), on the buttons' service.
  */
-#define HID_PAGE_TELEPHONY              0x0b
-#define HID_USAGE_RINGER_SWITCH         0x2e
 
 __attribute__((weak)) void hakios_ringer_look_later(void);     /* (above this part: what SpringBoard made of it) */
 
@@ -1491,7 +1497,9 @@ input_thread(__unused void *arg)
 	}
 	if (screen != NULL) {
 		buttons = make_service(client, "HakiOS buttons", HID_PAGE_CONSUMER, HID_USAGE_CONSUMER_CONTROL, false);
-		if (buttons != NULL) {
+		unsigned action = 0;
+		size_t action_size = sizeof(action);
+		if (buttons != NULL && (sysctlbyname("hw.hakios_action_button", &action, &action_size, NULL, 0) || !action)) {
 			send_ringer_switch(buttons);    /* (no switch on this phone: "ring", see above) */
 		}
 		orientation_start(client);      /* (the phone's orientation, when the kernel follows it: hid_orientation.h) */

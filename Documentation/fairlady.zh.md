@@ -35,7 +35,7 @@ rustup toolchain install nightly-2026-12-25 --profile minimal --component rust-s
 
 ## 只读提取与本地构建
 
-准备 iPhone 11（iPhone12,1）的 iOS 27.0 / 24A437 IPSW。连接一台运行 ColorOS B 槽的手机，打开 USB 调试，确保 ADB Shell 已有 root 权限。首次提取要使用一个新目录，同一固件以后可以直接复用。
+准备 iPhone 11（iPhone12,1）的 iOS 27.0 / 24A437 IPSW。连接一台运行 ColorOS B 槽的手机，**打开 Wi-Fi** 和 USB 调试，确保 ADB Shell 已有 root 权限。首次提取要使用一个新目录，同一固件以后可以直接复用。
 
 ```sh
 export BOARD=fairlady
@@ -49,6 +49,8 @@ bash ios-hyper-build.sh
 ```
 
 提取完可以断开手机。构建会校验 IPSW 及其中三个卷的摘要，只读挂载原始卷，生成设备配置、Mu、XNU、用户态、系统卷和启动菜单。路径和变量可写入本地忽略的 `ios-hyper.conf`。更新时保留 `private/PLZ110/config/` 中的本机身份。不同设备使用不同的 `WORK`。
+
+旧提取目录缺少 `wlan0.permanent` 时，构建会保留 Wi-Fi 关闭状态。要启用它，将 `PHONE_PULL` 设为新目录，重新运行上面的提取和构建命令。Wi-Fi 地址、固件、成品镜像和实机日志均留在本地。
 
 ### 增量构建
 

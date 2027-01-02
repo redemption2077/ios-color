@@ -572,7 +572,7 @@ look_at_the_gauge(struct gauge_reading *g)
 	if (tlmm == 0) {
 		return false;
 	}
-	good = gauge_read(&gauge_bus, g);
+	good = gauge_read(&gauge_bus, g, !hakios_board_named("fairlady"));
 	if (good && gauge_believed(g)) {
 		missed = 0;
 		return true;
@@ -606,6 +606,55 @@ tell_ios(struct hakios_battery_state *b)
 	hakios_battery_report(b);
 }
 
+static void
+gauge_values(struct hakios_battery_state *b, const struct gauge_reading *g)
+{
+	b->percent_hundredths = g->percent * 100;
+	b->voltage_uv = g->mv * 1000;
+	b->current_ua = g->ma * 1000;
+	b->temperature_hundredths = g->temperature_hundredths;
+	b->charge_uah = g->left_mah * 1000;
+	b->full_uah = g->full_mah * 1000;
+	b->design_uah = g->design_mah * 1000;
+	b->cycles = g->cycles;
+	b->present = 1;
+}
+
+/* C.25 SE13 is dedicated to the gauge. The Android driver reads standard
+ * little-endian words at 0x55, including signed current at 0x0c. No
+ * manufacturer commands, charger configuration or temperature clipping. */
+static void
+plz_gauge_thread(__unused void *parameter, __unused wait_result_t result)
+{
+	extern int hakios_plz_usbin(void);
+	extern bool hakios_plz_thermal_ready(void);
+	unsigned missed = 0;
+	int previous = -1, plugged = -1;
+
+	while (missed < 3 && hakios_plz_thermal_ready()) {
+		struct gauge_reading g = { 0 };
+		struct hakios_battery_state b = { .size = sizeof(b) };
+		if (look_at_the_gauge(&g)) {
+			int cable = hakios_plz_usbin();
+			missed = 0;
+			gauge_values(&b, &g);
+			b.external = cable > 0 || (cable < 0 && g.ma > 20);
+			b.status = !b.external ? (cable < 0 && g.ma >= 0 ? 0 : 2) :
+			    g.percent == 100 ? 4 : g.ma > 20 ? 1 : 3;
+			hakios_battery_report(&b);
+			if (g.percent != previous || cable != plugged) {
+				say("gauge: NFG8011B %d%%, %d mV, %d mA, %d hundredths C, USBIN %d\n",
+				    g.percent, g.mv, g.ma, g.temperature_hundredths, cable);
+				previous = g.percent;
+				plugged = cable;
+			}
+		} else {
+			missed++;
+		}
+		delay_for_interval(ROUND_SECONDS, NSEC_PER_SEC);
+	}
+}
+
 /* the charge manager's and the gauge's round. The gauge alone is enough for a report; the manager alone is not: it has no percentage */
 static bool
 xiaomi_round(unsigned round)
@@ -631,15 +680,7 @@ xiaomi_round(unsigned round)
 	} else if (manager && mca_read(MCA_PACK_TEMPERATURE, &degrees) && (int32_t)degrees > -40 && degrees < 120) {
 	}
 	if (gauge) {
-		b.percent_hundredths = g.percent * 100;
-		b.voltage_uv = g.mv * 1000;
-		b.current_ua = g.ma * 1000;
-		b.temperature_hundredths = g.temperature_hundredths;
-		b.charge_uah = g.left_mah * 1000;
-		b.full_uah = g.full_mah * 1000;
-		b.design_uah = g.design_mah * 1000;
-		b.cycles = g.cycles;
-		b.present = 1;
+		gauge_values(&b, &g);
 		/* (without the manager: charge going in says there is a charger) */
 		b.external = soccp.xiaomi ? cable : g.ma > 0;
 		b.status = !b.external ? 2 : g.percent == 100 || (manager && status == MCA_CHARGE_DONE) ? 4 : g.ma > 20 ? 1 : 3;
@@ -880,6 +921,29 @@ hakios_soccp_battery_init(void)
 	uint32_t mode = 0, gauge = 0;
 	thread_t thread;
 
+	if (hakios_board_named("fairlady")) {
+		if (!PE_parse_boot_argn("gauge", &gauge, sizeof(gauge)) || gauge != 1 ||
+		    hakios_board()->pins.tlmm != 0x0f100000) {
+			return;
+		}
+		gauge_bus.sda = 64;
+		gauge_bus.scl = 65;
+		tlmm = ml_io_map(hakios_board()->pins.tlmm, TLMM_SIZE);
+		if (tlmm == 0) {
+			return;
+		}
+		uint32_t sda = rd(GPIO_CFG(gauge_bus.sda)), scl = rd(GPIO_CFG(gauge_bus.scl));
+		if ((sda | scl) & CFG_OUTPUT || ((sda ^ scl) & GPIO_EGPIO_PRESENT_BIT)) {
+			say("gauge: SE13 pins already driven or mismatched, leaving them alone\n");
+			return;
+		}
+		gauge_cfg_more = (sda & GPIO_EGPIO_PRESENT_BIT) ? GPIO_EGPIO_ENABLE_BIT : 0;
+		if (kernel_thread_start(plz_gauge_thread, NULL, &thread) == KERN_SUCCESS) {
+			thread_set_thread_name(thread, "NFG8011B");
+			thread_deallocate(thread);
+		}
+		return;
+	}
 	if (!PE_parse_boot_argn("soccp", &mode, sizeof(mode)) || mode == 0) {
 		return;
 	}

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 from llvmlite import binding as llvm
 from sources import ROOT, REPOS, git
 
@@ -23,21 +24,34 @@ def prepare(name, work, patches):
     if not (out / ".git").is_dir():
         run("git", "clone", "--quiet", "--no-checkout", src, out)
         run("git", "-C", out, "checkout", "-q", "--detach", REPOS[name][1])
-    # Accept only the canonical patch stack. Keep local changes on mismatch.
+    # Keep the last successful patch index. An upstream patch update may
+    # advance that exact tree, but never overwrite local edits.
     index = work / (name + ".index")
-    env = dict(os.environ, GIT_INDEX_FILE=str(index))
-    run("git", "read-tree", REPOS[name][1], cwd=out, env=env)
-    for patch in patches:
-        run("git", "apply", "--cached", patch, cwd=out, env=env)
-    expected = subprocess.check_output(["git", "write-tree"], env=env, cwd=out).strip()
-    if subprocess.run(["git", "diff", "--quiet", "HEAD"], cwd=out).returncode == 0:
-        for patch in patches:
-            run("git", "apply", "--index", patch, cwd=out)
-    if (subprocess.check_output(["git", "write-tree"], cwd=out).strip() != expected
-            or subprocess.run(["git", "diff", "--quiet"], cwd=out).returncode != 0):
-        raise ValueError(f"unexpected local changes in {out}")
-    if subprocess.check_output(["git", "ls-files", "--others", "--exclude-standard"], cwd=out):
+    def output(*args, **kw):
+        return subprocess.check_output(["git", *args], cwd=out, **kw)
+
+    if output("ls-files", "--others", "--exclude-standard"):
         raise ValueError(f"untracked source in {out}")
+    if output("rev-parse", "HEAD").strip().decode() != REPOS[name][1] or subprocess.run(
+            ["git", "diff", "--quiet"], cwd=out).returncode != 0:
+        raise ValueError(f"unexpected local changes in {out}")
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        pending = Path(tmp) / "index"
+        env = dict(os.environ, GIT_INDEX_FILE=str(pending))
+        run("git", "read-tree", "HEAD", cwd=out, env=env)
+        for patch in patches:
+            run("git", "apply", "--cached", patch, cwd=out, env=env)
+        expected = output("write-tree", env=env).strip()
+        current = output("write-tree").strip()
+        if current != expected:
+            previous = output("write-tree", env=dict(env, GIT_INDEX_FILE=str(index))).strip() if index.exists() else None
+            if current not in (previous, output("rev-parse", "HEAD^{tree}").strip()):
+                raise ValueError(f"unexpected local changes in {out}")
+            delta = output("diff", "--binary", "--no-ext-diff", current, expected)
+            run("git", "apply", "--index", "-", input=delta, cwd=out)
+            if output("write-tree").strip() != expected:
+                raise ValueError(f"patch update failed in {out}")
+        pending.replace(index)
     return out
 
 

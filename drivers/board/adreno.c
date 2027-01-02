@@ -4074,6 +4074,11 @@ display_layout_known(void)
 	}
 	gcc.phys = board->clocks.gcc;
 	dispcc.phys = board->clocks.dispcc;
+	/* Kaanapali's MDSS AHB gate and GDSC are at 0x80c4 and 0x9000.
+	 * The older 16 KiB mapping does not cover either register. */
+	if (strcmp(board->soc, "sm8850") == 0) {
+		dispcc.size = 0x20000;
+	}
 	display_of_board = (struct display_layout){
 		.core_gdscr = board->clocks.dispcc_mdss_gdscr, .pclk0_cbcr = board->clocks.dispcc_mdss_pclk0_cbcr,
 		.mdp_cbcr = board->clocks.dispcc_mdss_mdp_cbcr, .ahb_cbcr = board->clocks.dispcc_mdss_ahb_cbcr,

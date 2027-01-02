@@ -165,6 +165,12 @@ bl_choose(void)
 	if (PE_parse_boot_argn("bl_le", &value, sizeof(value))) {
 		profile.little_endian = value != 0;
 	}
+	if (profile.backend == BL_DCS && strcmp(profile.board, "fairlady") == 0 &&
+	    (!hakios_board_has(HAKIOS_HAS_DISPLAY_SCAN) || profile.dsi != board->backlight.dsi ||
+	    profile.bytes != 2 || profile.little_endian || profile.raw_max > board->backlight.raw_max)) {
+		say("backlight: no matching AA616 panel and DCS configuration\n");
+		profile.backend = BL_NONE;
+	}
 	if (mode == 0) {
 		profile.backend = BL_NONE;
 	}
@@ -325,6 +331,11 @@ dcs_start(void)
 	}
 	if (!(control & DSI_CTRL_ENABLE)) {
 		say("backlight: dcs: the controller is off (the firmware did not leave the panel lit through it): nothing done\n");
+		return false;
+	}
+	if (strcmp(profile.board, "fairlady") == 0 &&
+	    (control & (DSI_CTRL_VIDEO_MODE | DSI_CTRL_CMD_MODE)) != DSI_CTRL_CMD_MODE) {
+		say("backlight: AA616 DSI0 is not in command mode\n");
 		return false;
 	}
 	if (((control & DSI_CTRL_VIDEO_MODE) != 0) != profile.video_mode) {
@@ -700,7 +711,7 @@ extern uint64_t kvtophys(vm_offset_t va);
 #define DD_REC                  0x1000u
 #define DD_SCALER               0x2000u
 #define DD_CTL0                 0x1f000u
-/* the main panel in pixels: the 17 Pro Max's, and the 17 Pro's (dd_panel_size()) */
+/* Main panel geometry for each SM8850 board (dd_panel_size()). */
 static uint32_t dd_panel_w = 1200, dd_panel_h = 2608;
 #define DD_PANEL_W              dd_panel_w
 #define DD_PANEL_H              dd_panel_h
@@ -709,6 +720,14 @@ static uint32_t dd_panel_w = 1200, dd_panel_h = 2608;
 static bool
 dd_panel_size(void)
 {
+	if (profile.board != NULL && strcmp(profile.board, "fairlady") == 0) {
+		if (profile.backend != BL_DCS || mode != 2 || !hakios_board_has(HAKIOS_HAS_DISPLAY_SCAN)) {
+			return false;
+		}
+		dd_panel_w = 1216;
+		dd_panel_h = 2640;
+		return true;
+	}
 	if (profile.board != NULL && strcmp(profile.board, "pandora") == 0) {
 		dd_panel_w = 1220;
 		dd_panel_h = 2656;
@@ -776,6 +795,22 @@ dd_setup(void)
 		say("dd: no registers\n");
 		return false;
 	}
+	/* Only take over the same two VIG pipes used for the firmware splash.
+	 * On a different layout leave both the SMMU and the mixers untouched. */
+	if (strcmp(profile.board, "fairlady") == 0) {
+		for (unsigned p = 0; p < 2; p++) {
+			vm_offset_t rec = dd.mdp + (p ? DD_VIG1 : DD_VIG0) + DD_REC;
+			uint32_t out = rd(rec + 0x1c), addr = rd(rec + 0x4c), stride = rd(rec + 0x5c);
+
+			say("dd: AA616 VIG%u out %#x src %#x at %#x base %#x stride %u\n", p, out,
+			    rd(rec + 0x14), rd(rec + 0x18), addr, stride);
+			if (out != ((DD_PANEL_H << 16) | DD_PANEL_W / 2) || rd(rec + 0x14) != out ||
+			    rd(rec + 0x18) != p * DD_PANEL_W / 2 || stride != DD_PANEL_W * 4 || addr != 0xfc800000u) {
+				say("dd: unfamiliar AA616 split, keeping the framebuffer\n");
+				return false;
+			}
+		}
+	}
 	groups = rd(dd.smmu + 0x20) & 0xff;
 	banks = rd(dd.smmu + 0x24) & 0xff;
 	for (uint32_t n = 0; n < groups && group == ~0u; n++) {
@@ -791,6 +826,9 @@ dd_setup(void)
 	}
 	dd.bank = rd(dd.smmu + 0xc00 + 4 * group) & 0xff;
 	dd.cb = ml_io_map(DD_SMMU_PHYS + (128 + dd.bank) * 0x1000UL, 0x1000);
+	if (dd.cb == 0) {
+		return false;
+	}
 	sctlr = rd(dd.cb + 0x0);
 	if ((rd(dd.smmu + 0x1000 + 4 * dd.bank) >> 16 & 3) != 1 || (sctlr & 1) != 0) {
 		say("dd: bank %u: CBAR %#x SCTLR %#x, not the stage-1 bank with translation off that was expected\n", dd.bank,
@@ -1730,6 +1768,9 @@ hakios_backlight_init(void)
 	bl_choose();
 	if (PE_parse_boot_argn("bl_level", &value, sizeof(value))) {
 		user_level = value > BL_LEVEL_MAX ? BL_LEVEL_MAX : value;
+	} else if (strcmp(profile.board, "fairlady") == 0) {
+		/* Match AA616's 1638 boot DBV on the common slider curve. */
+		user_level = 706;
 	}
 	if (PE_parse_boot_argn("bl_auto", &value, sizeof(value))) {
 		automatic = value != 0;

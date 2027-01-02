@@ -45,6 +45,7 @@ static const char *const class_names[CLASSES] = { "BrightnessSystemClient", "Bri
 static set_fn original_set[CLASSES];
 static copy_fn original_copy[CLASSES];
 static bool trace;
+static bool manual_panel;
 static int trace_level;         /* (12-03) bl_trace=1: 1, bl_trace=2: 2 (auto_off_keeps' diagnosis too) */
 static char process[64] = "?";
 
@@ -424,6 +425,11 @@ kept_restore(void *unused __attribute__((unused)))
 		close(fd);
 	}
 	(void)read_value("hw.backlight.auto", &automatic);
+	/* No light sensor on this port yet. Avoid dimming the AA616 using
+	 * the virtual sensor, and respect the last manual slider position. */
+	if (manual_panel && was < 0 && !automatic && __atomic_load_n(&kept_now, __ATOMIC_ACQUIRE) < 0) {
+		was = 8000;
+	}
 	if (was >= 0 && !automatic) {
 		cb_set_slider(kept_system, sel_registerName("setProperty:forKey:"), was / 10000.0, true);
 		snprintf(line, sizeof(line), "hakios-brightness: %s: the slider is back at %.3f\n", process, was / 10000.0);
@@ -470,6 +476,9 @@ set_property(int which, id self, SEL selector, id value, id key)
 {
 	double number;
 
+	if (manual_panel && key_is((CFTypeRef)key, CFSTR("DisplayBrightnessAuto"))) {
+		value = (id)kCFBooleanFalse;
+	}
 	if (which == SERVER) {
 		kept_seen(self, (CFTypeRef)key, (CFTypeRef)value);
 	}
@@ -645,6 +654,13 @@ brightness_init(void)
 		    process, backend_ok ? backend : "no hw.backlight");
 		say(line);
 		return;
+	}
+	{
+		char board[24] = "", als[32] = "";
+		size_t nb = sizeof(board), na = sizeof(als);
+		manual_panel = sysctlbyname("hw.board.name", board, &nb, NULL, 0) == 0 &&
+		    strcmp(board, "fairlady") == 0 && sysctlbyname("hw.backlight.als", als, &na, NULL, 0) == 0 &&
+		    strcmp(als, "virtual") == 0;
 	}
 	for (int which = 0; which < CLASSES; which++) {
 		hook(which);

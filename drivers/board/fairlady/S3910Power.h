@@ -108,13 +108,14 @@ static bool plz_read_pin(vm_offset_t observer, uint8_t reg, uint8_t *p, unsigned
 
 static void plz_avdd_status(struct plz_rail *s)
 {
-	/* Bus 0, PMH0110 SID=3, GPIO9 at 0x8800 + 8 * 0x100. The board
-	 * describes no SPMI writer. Only issue observer READ commands. */
+	/* Bus 0, PMH0110 SID=3, GPIO9 at 0x8800 + 8 * 0x100. Use only the
+	 * observer here even when bus 1 clients have a channel base. */
 	const struct hakios_board *b = hakios_board();
 	struct hakios_spmi arb = {0};
 	if (!b || b->spmi.core != 0x0c400000 || b->spmi.channel_map != 0x0c403000 ||
 	    b->spmi.cnfg != 0x0c42a000 || b->spmi.observer != 0x0c4c0000 ||
-	    b->spmi.bus || b->spmi.ee || b->spmi.channels || !hakios_spmi_map(&arb) ||
+	    b->spmi.bus || b->spmi.ee || (b->spmi.channels && b->spmi.channels != 0x0c900000) ||
+	    !hakios_spmi_map(&arb) ||
 	    !arb.map || arb.version >> 28 != 8 || arb.first || arb.system) return;
 	for (unsigned i = 0; i < arb.channels; ++i) {
 		if ((hakios_spmi_channel_map(&arb, i) >> 8) != 0x390) continue;

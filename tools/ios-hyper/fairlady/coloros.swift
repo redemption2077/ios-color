@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Render just the Android name for the existing 1200x2608 menu. The
 // upstream background and its volume/power controls remain shared.
+// Run on macOS and save stdout as coloros.h beside this file; the Linux/WSL
+// build uses that checked-in header, so it does not need Swift or AppKit.
 import AppKit
 import CoreText
 

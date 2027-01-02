@@ -49,6 +49,8 @@ run() {
 if [ "$TESTS" != arm ]; then
 echo "== the repository's own checks (tools/check-links.py, tools/components.py)"
 outdated tools_test || { python3 "$HERE/tools_test.py" 2>&1 | tail -3 || failed=1; }
+echo "== fairlady host tools (macOS Xcode or Linux/WSL LLVM + theos)"
+outdated fairlady_host_test || { python3 "$HERE/fairlady_host_test.py" 2>&1 | tail -3 || failed=1; }
 outdated exec_inject_test || { python3 "$HERE/exec_inject_test.py" 2>&1 | tail -3 || failed=1; }
 outdated maintainers_test || { python3 "$HERE/maintainers_test.py" 2>&1 | tail -3 || failed=1; }
 outdated logcheck_test || { python3 "$HERE/logcheck_test.py" 2>&1 | tail -3 || failed=1; }

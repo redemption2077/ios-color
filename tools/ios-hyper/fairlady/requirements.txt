@@ -1,4 +1,4 @@
-# Host tools for the arm64 and arm64e graphics builds on macOS.
+# Host tools for the arm64 and arm64e graphics builds (macOS and Linux/WSL).
 llvmlite==0.50.0
 Mako==1.4.3
 MarkupSafe==3.0.4

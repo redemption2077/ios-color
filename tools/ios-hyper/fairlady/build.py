@@ -13,6 +13,7 @@ from ios27 import digest, require
 
 HW = Path(__file__).resolve().parent
 REPO = HW.parents[2]
+HOST = os.environ.get("FL_HOST_OS", os.uname().sysname)
 
 
 def call(*args):
@@ -45,11 +46,25 @@ def check_root(work):
 
 
 def unpack(work, ipsw):
-    """Use Apple's three APFS volumes directly instead of a case-folded extraction."""
+    """Mount Apple's volumes on macOS; use the shared 7-Zip unpacker elsewhere."""
     ios = Path(os.environ.get('IOS', work / 'ios27'))
     ios.mkdir(parents=True, exist_ok=True)
     ios27.VOL.mkdir(parents=True, exist_ok=True)
     require(digest(ipsw) == ios27.SHA, 'expected iPhone12,1 iOS 27.0 24A437 IPSW')
+    if HOST != 'Darwin':
+        # The Linux/WSL path is the one the upstream project uses for the
+        # Xiaomi boards. It extracts the bitcode-compressed files and links
+        # that 7-Zip cannot materialize; selected APFS volumes need hdiutil
+        # and therefore stay macOS-only.
+        ios27.manifest(ipsw)
+        call('bash', REPO / 'darwin/tools/unpack.sh', ipsw, ios)
+        require((ios / 'BuildManifest.plist').is_file(), 'shared unpacker left no BuildManifest.plist')
+        manifest = plistlib.loads((ios / 'BuildManifest.plist').read_bytes())
+        require(manifest.get('ProductBuildVersion') == '24A437' and
+                'iPhone12,1' in manifest.get('SupportedProductTypes', []),
+                'shared unpacker produced another IPSW')
+        print(f'unpacked iOS 27.0 (24A437) in {ios}')
+        return
     parts = {'OS': 'rootfs', ios27.SYSTEM: 'cryptex/os', ios27.APP: 'cryptex/app'}
     for name, image, _ in ios27.volumes(ipsw):
         target = ios / parts[name]
@@ -88,10 +103,18 @@ def graphics(work):
         vk.append(tu / 'libvulkan_freedreno.dylib')
     for pair in (gpu, vk):
         path = obj / pair[0].name
-        call('/usr/bin/xcrun', 'lipo', '-create', *pair, '-output', path)
+        call(os.environ['FL_DARWIN_LIPO'], '-create', *pair, '-output', path)
         call(os.environ['LDID'], '-Cadhoc', '-S', path)
         path.chmod(0o755)
-        call('/usr/bin/codesign', '--verify', '--all-architectures', path)
+        if os.environ.get('FL_DARWIN_CODESIGN_KIND') == 'rcodesign':
+            # rcodesign 0.29's verify rejects valid ad hoc signatures (the
+            # bundles it signs pass Apple's codesign on macOS). Its sign call
+            # already succeeded; here check the two required slices survived.
+            archs = subprocess.check_output(
+                [os.environ['FL_DARWIN_LIPO'], '-archs', str(path)], text=True).split()
+            require(set(archs) == {'arm64', 'arm64e'} and len(archs) == 2, f'{path}: wrong slices {archs}')
+        else:
+            call(os.environ['FL_DARWIN_CODESIGN'], '--verify', '--all-architectures', path)
 
 
 if __name__ == '__main__':

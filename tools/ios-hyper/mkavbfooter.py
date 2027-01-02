@@ -11,7 +11,7 @@ state as now) with one hash descriptor "boot" over the Android boot image at the
 ios-hyper bundle at 8 MB is checked by the loader itself), the stock boot vbmeta's rollback index and its property
 descriptors copied as they are. Output = the full partition size.
 
-  mkavbfooter.py IMAGE --stock-vbmeta boot_a-vbmeta.bin --partition-size 100663296 -o OUT
+  mkavbfooter.py IMAGE --stock-vbmeta boot-vbmeta.bin --partition-size 100663296 -o OUT
 """
 import argparse, hashlib, os, struct
 
@@ -53,7 +53,7 @@ def hash_descriptor(name, data):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('image')
-    ap.add_argument('--stock-vbmeta', required=True, help="the stock boot partition's footer vbmeta (from boot_a)")
+    ap.add_argument('--stock-vbmeta', required=True, help="the running Android boot partition's footer vbmeta")
     ap.add_argument('--partition-size', type=int, default=100663296)
     ap.add_argument('-o', required=True)
     a = ap.parse_args()

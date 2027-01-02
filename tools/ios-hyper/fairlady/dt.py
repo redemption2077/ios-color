@@ -1,10 +1,15 @@
 """PLZ110 vendor_boot DTB extraction and FDT checks using upstream libfdt."""
 import ctypes as c
+import os
 import struct
 from sources import REF
 
 FDT = 0xd00dfeed
-lib = c.CDLL(str(REF / 'dtc/libfdt/libfdt.dylib'))
+# dtc's Makefile names the shared library after the host OS: macOS builds
+# libfdt.dylib, Linux and WSL build libfdt.so. Both are produced by the same
+# `make libfdt` step in ios-hyper-build.sh.
+libfdt = REF / 'dtc/libfdt' / ('libfdt.dylib' if os.uname().sysname == 'Darwin' else 'libfdt.so')
+lib = c.CDLL(str(libfdt))
 ptr = c.c_void_p
 i32 = c.c_int
 

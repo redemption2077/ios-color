@@ -12,16 +12,15 @@ from ios27 import digest, require
 from sources import ROOT
 
 LOCAL = Path(__file__).resolve().parent / "abi"
-TOOLCHAIN = "nightly-2026-12-25-aarch64-apple-darwin"
+TOOLCHAIN = "nightly-2026-12-25"
 SYS = Path(subprocess.check_output(["rustup", "run", TOOLCHAIN, "rustc", "--print", "sysroot"], text=True).strip())
 STD = Path("lib/rustlib/src/rust/library/std/src/sys")
 INCLUDE = Path(os.environ["EXT"]) / "turnip-arm64e/mesa/include"
 HEADER = INCLUDE / "vulkan/vulkan_core.h"
 CC = [
-    "xcrun",
-    "--sdk",
-    "iphoneos",
-    "clang",
+    os.environ["FL_DARWIN_CC"],
+    "-isysroot",
+    os.environ["FL_DARWIN_SDK"],
     "-target",
     "arm64e-apple-ios27.0",
     "-std=c11",

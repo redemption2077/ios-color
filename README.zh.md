@@ -41,7 +41,7 @@
 > [!WARNING]
 > 本项目仍在开发中。安装会改写启动分区，请先核验备份和[恢复方式](Documentation/fairlady.zh.md#保留数据更新与恢复)。请勿使用个人主账号或存放敏感数据。详见[安全说明](SECURITY.md)。
 
-先阅读**[一加 15T 构建与安装指南](Documentation/fairlady.zh.md)**，其中包含环境准备、固件检查、安装和保留数据更新。需要 Apple Silicon Mac、Xcode、iPhone12,1 的 24A437 IPSW，以及一台已解锁、已 root 且运行在 ColorOS B 槽的 PLZ110。
+先阅读**[一加 15T 构建与安装指南](Documentation/fairlady.zh.md)**，其中包含环境准备、固件检查、安装和保留数据更新。需要装有 Xcode 的 Apple Silicon Mac，或 Ubuntu 26.04（包括 Windows WSL 2）、iPhone12,1 的 24A437 IPSW，以及一台已解锁、已 root 且运行 ColorOS C.25 的 PLZ110（A 或 B 槽均可）。菜单写入非活动槽；实机只验证过 C.25 且 ColorOS 位于 B 槽的组合。
 
 ```sh
 export BOARD=fairlady
@@ -52,7 +52,7 @@ bash tools/ios-hyper/phone/pull-phone.sh "$PHONE_PULL"  # 同一固件只需提�
 bash ios-hyper-build.sh
 ```
 
-以上命令只读提取手机文件，在电脑上完成构建。产物位于 `build/ios-hyper/fairlady/out/`，包括 `boot_a-avb.img`、`system27.apfs` 和 `SHA256SUMS`。请将固件和镜像留在本机。小米机型请使用[上游指南](https://github.com/melvincarroz/ios-hyper#start-here)。
+以上命令只读提取手机文件，在电脑上完成构建。产物位于 `build/ios-hyper/fairlady/out/`，包括 `boot-avb.img`、`system27.apfs` 和 `SHA256SUMS`。请将固件和镜像留在本机。小米机型请使用[上游指南](https://github.com/melvincarroz/ios-hyper#start-here)。
 
 ## 参与开发
 

@@ -17,7 +17,7 @@
 #
 # What comes out, in $WORK/out:
 #   system27.apfs     the iOS system image  -> tools/ios-hyper/phone/install-system.sh (first install, into a DSU)
-#   boot_a-avb.img    OnePlus 15T with C.25 on B (Documentation/fairlady.md)
+#   boot-avb.img      OnePlus 15T C.25 boot menu + iOS; goes in the slot ColorOS does not run from
 #   boot_b-avb.img    the boot menu + iOS   -> tools/ios-hyper/phone/ios-hyper-setup.sh (boot_b, or boot_a when HyperOS
 #                     runs from slot b: the same image), Documentation guide
 #   test-boot.img     Xiaomi only, for its fastboot trial path
@@ -259,12 +259,20 @@ step_loader() {
 	if [ "$BOARD" = fairlady ]; then
 		# C.25 ButtonsDxe supplies both arrow keys. No Xiaomi TLMM 101.
 		menu=0:0:30
-		autoboot=boot_a
+		# C.25 only, but either ColorOS slot may be active: the menu may be
+		# in boot_a or boot_b. The loader finds the one that holds it.
+		autoboot=boot_a,boot_b
 		flags=-DFAIRLADY_C25=1
 		pe_base=0xB8000000  # inside the C.25 DXE heap, below the XBL kernel reservation
 		mkdir -p "$REPO/build/boards"
-		xcrun swift "$REPO/tools/ios-hyper/fairlady/coloros.swift" > "$REPO/build/boards/coloros.h"
-		export LOADER_LINK="$MU/host-bin/lld-link"
+		# The menu art is checked in: no Swift/AppKit host is needed. Its
+		# generator is tools/ios-hyper/fairlady/coloros.swift on macOS.
+		cp "$REPO/tools/ios-hyper/fairlady/coloros.h" "$REPO/build/boards/coloros.h"
+		# The macOS UEFI build carries a zig-provided lld-link; the shared
+		# Linux UEFI build uses the host's lld-link.
+		if [ "$FL_HOST_OS" = Darwin ]; then
+			export LOADER_LINK="$MU/host-bin/lld-link"
+		fi
 		export IDENTITY="$REPO/private/24A437/DeviceTree.n104ap.im4p"
 		[ -s "$IDENTITY" ] || die "missing 24A437 device tree"
 	fi
@@ -318,8 +326,8 @@ step_boot() {
 		--cmdline "$line" --label "ios-hyper $BOARD $(date +%Y-%m-%d)" -o "$B/boot_b.img"
 	python3 "$REPO/tools/ios-hyper/checkrecovery.py" "$B/boot_b.img" | tail -2
 	local target=boot_b-avb.img
-	[ "$BOARD" != fairlady ] || target=boot_a-avb.img
-	python3 "$REPO/tools/ios-hyper/mkavbfooter.py" "$B/boot_b.img" --stock-vbmeta "$PHONE/boot_a-vbmeta.bin" -o "$OUT/$target"
+	[ "$BOARD" != fairlady ] || target=boot-avb.img
+	python3 "$REPO/tools/ios-hyper/mkavbfooter.py" "$B/boot_b.img" --stock-vbmeta "$PHONE/boot-vbmeta.bin" -o "$OUT/$target"
 	if [ "$BOARD" = fairlady ]; then
 		(cd "$OUT" && sha256sum system27.apfs "$target" | tee SHA256SUMS)
 		return

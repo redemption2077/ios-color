@@ -16,11 +16,20 @@ set -eo pipefail
 RN=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=env.sh
 source "$RN/userland/env.sh"
+if [ "${BOARD:-}" = fairlady ] && [ -z "${FL_HOST_OS:-}" ]; then
+	# shellcheck source=../../tools/ios-hyper/fairlady/host.sh
+	source "$RN/../tools/ios-hyper/fairlady/host.sh"
+fi
 # A restrictive shell umask must not make the embedded system root private
 # to uid 0. Credentials and per-phone inputs have their own file modes.
 if [ "${BOARD:-}" = fairlady ]; then umask 022; fi
 sed_inplace() {
 	if [ "$(uname -s)" = Darwin ]; then sed -i '' "$@"; else sed -i "$@"; fi
+}
+lipo_archs() {
+	# (LLVM's llvm-lipo prints a trailing space; Apple's lipo does not.)
+	if [ -n "${FL_DARWIN_LIPO:-}" ]; then "$FL_DARWIN_LIPO" -archs "$1"; else /usr/bin/xcrun lipo -archs "$1"; fi |
+		sed 's/[[:space:]]*$//'
 }
 T=$IOS/root26-darwin-tree
 JOBS=${JOBS-"
@@ -388,7 +397,7 @@ fi
 [ -f "$OBJ/libvulkan_freedreno.dylib" ] && cp "$OBJ/libvulkan_freedreno.dylib" "$T/lib/libvulkan_freedreno.dylib"
 if [ "${NATIVE_ARM64E:-0}" = 1 ]; then
 	for lib in libvulkan_freedreno.dylib libhakios-clock.dylib libhakios-edgeback-app.dylib libhakios-weather-xr.dylib; do
-		case "$(/usr/bin/xcrun lipo -archs "$T/lib/$lib")" in
+		case "$(lipo_archs "$T/lib/$lib")" in
 			"arm64 arm64e"|"arm64e arm64") ;;
 			*) echo "missing arm64 or arm64e slice in $lib" >&2; exit 1 ;;
 		esac
@@ -449,8 +458,19 @@ rm -f "$ENT"
 if [ "$BOARD" = fairlady ]; then
 	# The executable and the bundle's Info.plist must be signed together.
 	switch_module=$T/lib/ControlCenter/Bundles/HyperOSModule.bundle
-	/usr/bin/codesign --force --sign - --timestamp=none "$switch_module"
-	/usr/bin/codesign --verify --strict "$switch_module"
+	if [ "${FL_DARWIN_CODESIGN_KIND:-native}" = rcodesign ]; then
+		# rcodesign signs the bundle and writes its CodeResources on Linux
+		# and WSL. Its verify subcommand is unreliable for ad hoc signatures
+		# (0.29 rejects the valid signatures Apple's codesign accepts), so
+		# check the bundle's sealed resource list and trust its sign exit.
+		"${FL_DARWIN_CODESIGN:?rcodesign is needed to sign the Control Center bundle}" \
+			sign --timestamp-url none "$switch_module"
+		[ -s "$switch_module/_CodeSignature/CodeResources" ] ||
+			{ echo "rcodesign produced no bundle CodeResources" >&2; exit 1; }
+	else
+		/usr/bin/codesign --force --sign - --timestamp=none "$switch_module"
+		/usr/bin/codesign --verify --strict "$switch_module"
+	fi
 fi
 # The audio server (audiomxd, Darwin 26's) with its output device above: volume, the slider in Control Center and the
 # sound of a timer depend on it. bluetoothd stays enabled: without it audiomxd asks for com.apple.bluetooth.xpc

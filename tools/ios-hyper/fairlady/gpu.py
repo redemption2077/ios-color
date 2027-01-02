@@ -75,12 +75,12 @@ def main(mode):
     env = dict(os.environ,
                CARGO_BUILD_JOBS=os.environ.get("JOBS", "4"), RUSTUP_TOOLCHAIN=version,
                IPHONEOS_DEPLOYMENT_TARGET="16.0")
-    env["SDKROOT"] = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
-    env["CC_aarch64_apple_ios"] = "/usr/bin/clang"
-    env["AR_aarch64_apple_ios"] = "/usr/bin/ar"
+    env["SDKROOT"] = os.environ["FL_DARWIN_SDK"]
+    env["CC_aarch64_apple_ios"] = os.environ["FL_DARWIN_CC"]
+    env["AR_aarch64_apple_ios"] = os.environ["FL_DARWIN_AR"]
     if native:
-        env.update(CC_arm64e_apple_ios="/usr/bin/clang",AR_arm64e_apple_ios="/usr/bin/ar",
-                   CFLAGS_arm64e_apple_ios="-target arm64e-apple-ios27.0 -isysroot "+env["SDKROOT"],
+        env.update(CC_arm64e_apple_ios=os.environ["FL_DARWIN_CC"], AR_arm64e_apple_ios=os.environ["FL_DARWIN_AR"],
+                   CFLAGS_arm64e_apple_ios="-target arm64e-apple-ios27.0 -isysroot " + env["SDKROOT"],
                    IPHONEOS_DEPLOYMENT_TARGET="27.0")
     patches = [PATCHES / "metal2vulkan-13d88d6e.patch"]
     source = prepare("metal-hyper", work, patches)
@@ -135,7 +135,7 @@ codegen-units = 8
     output = work / "libhyper.a"
     shutil.copyfile(lib, output)
     if native:
-        run("xcrun", "ar", "rcs", output, calls)
+        run(os.environ["FL_DARWIN_AR"], "rcs", output, calls)
 
 
 if __name__ == "__main__":

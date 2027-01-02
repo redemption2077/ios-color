@@ -11,7 +11,11 @@ quiet=(-w)
 [ "${XNU_WARNINGS:-0}" = 1 ] && quiet=()
 case "$(basename "$0")" in *++) drv=clang++; extra=(-fno-use-cxa-atexit);; *) drv=clang; extra=();; esac
 args=()
+arm64e=0
 for a in "$@"; do
+  case "$a" in
+    arm64e|arm64e-apple-*) arm64e=1 ;;
+  esac
   case "$a" in
     -enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang) ;;
     -fapple-kext-vtable-verify|-Wno-vla-cxx-extension) ;;
@@ -21,6 +25,13 @@ for a in "$@"; do
     *) args+=("$a");;
   esac
 done
+# Upstream LLVM on Linux implements the arm64e pointer-auth builtins but
+# does not define Apple clang's __PTRAUTH_INTRINSICS__. XNU's bundled
+# ptrauth.h would otherwise choose statement-expression stand-ins that are
+# invalid in C++ at file scope. Only the arm64e compiles need the builtins.
+if [ "$arm64e" = 1 ] && [ "$(uname -s)" != Darwin ]; then
+  extra+=(-D__PTRAUTH_INTRINSICS__=1 -include "$HB/../../hostinc/ptrauth_compat.h")
+fi
 # the generic Darwin target, for the version the phones' SDK says (clang takes it from this variable)
 export IPHONEOS_DEPLOYMENT_TARGET=${XNU_SDK_VERSION:-16.5}
 # the clang: XNU_CLANG_DIR, or the one the kernel was built with (kernel/build.sh keeps it in host/clang-dir)

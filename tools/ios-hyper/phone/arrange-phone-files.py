@@ -11,7 +11,7 @@ default), pandora or fairlady; BOARD below is that name.
   OUT/uefi/Binaries/BOARD/     the phone's UEFI drivers (uefi-extract.py) with this port's patches (uefi-port-patches.py,
                        uefi-patch-pmic.py, uefi-patch-tz.py; needs BINARIES=Mu-Silicium's Binaries, for OnePlus' patches)
   OUT/uefi/BOARD.dtb           the phone's device tree (uefi/BOARDPkg/FdtBlob)
-  OUT/boot_a-vbmeta.bin        HyperOS boot partition's verification block (tools/ios-hyper/mkavbfooter.py --stock-vbmeta)
+  OUT/boot-vbmeta.bin          the running ColorOS boot partition's verification block (mkavbfooter.py --stock-vbmeta)
   OUT/audio/           the audio DSP's graphs for the kernel (drivers/board/sm8850_adsp_{graph,graph_rec,voice}.h) and
                        the call's voice calibration (voice-cal.bin: root26-darwin.sh VOICE_CAL)
 
@@ -455,10 +455,10 @@ def main():
     copy(p.need('sys/firmware/fdt'), os.path.join(out, f'uefi/{BOARD}.dtb'))
 
     # --- the boot partition's verification block: at the offset its footer (the last 64 bytes, "AVBf") names
-    # (the result keeps its name, boot_a-vbmeta.bin, for a phone whose HyperOS is in slot b too)
+    # (named for the active boot slot, which may be A or B)
     boot_footer(p, out)
     print(f'arrange-phone-files: {out}: fw/ ({len(os.listdir(fw))} files), fw-system/, sensors.pack, '
-          f'uefi/Binaries/{BOARD}, uefi/{BOARD}.dtb, boot_a-vbmeta.bin')
+          f'uefi/Binaries/{BOARD}, uefi/{BOARD}.dtb, boot-vbmeta.bin')
 
 
 def boot_footer(p, out):
@@ -469,7 +469,7 @@ def boot_footer(p, out):
     offset = struct.unpack('>Q', boot[-64 + 20:-64 + 28])[0]
     if boot[offset:offset + 4] != b'AVB0':
         die(f'{name}: no vbmeta where its footer says')
-    open(os.path.join(out, 'boot_a-vbmeta.bin'), 'wb').write(boot[offset:offset + 4096])
+    open(os.path.join(out, 'boot-vbmeta.bin'), 'wb').write(boot[offset:offset + 4096])
 
 
 if __name__ == '__main__':

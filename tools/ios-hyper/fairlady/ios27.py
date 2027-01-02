@@ -1,4 +1,4 @@
-"""Read the manifest and the three 24A437 restore volumes on macOS."""
+"""Read the manifest and the three 24A437 restore volumes."""
 
 import hashlib
 import os
@@ -31,22 +31,31 @@ def digest(path, algorithm="sha256"):
         return hashlib.file_digest(f, algorithm).hexdigest()
 
 
+def manifest(archive):
+    """Validate the manifest/device tree and keep those small inputs."""
+    if not isinstance(archive, zipfile.ZipFile):
+        with zipfile.ZipFile(archive) as opened:
+            return manifest(opened)
+    data = archive.read("BuildManifest.plist")
+    m = plistlib.loads(data)
+    require(m["ProductBuildVersion"] == "24A437" and m["ProductVersion"] == "27.0", "iOS version")
+    choices = [v for v in m["BuildIdentities"] if v["Info"]["DeviceClass"] == "n104ap"]
+    require(choices and "iPhone12,1" in m["SupportedProductTypes"], "n104ap")
+    files = choices[0]["Manifest"]
+    dt = archive.read(TREE)
+    require(hashlib.sha384(dt).digest() == files["DeviceTree"]["Digest"], "DeviceTree")
+    for name, raw in (("BuildManifest.plist", data), (Path(TREE).name, dt)):
+        p = DEST / name
+        if p.exists():
+            require(p.read_bytes() == raw, "IPSW mismatch " + name)
+        else:
+            p.write_bytes(raw)
+    return files
+
+
 def volumes(ipsw):
     with zipfile.ZipFile(ipsw) as archive:
-        data = archive.read("BuildManifest.plist")
-        m = plistlib.loads(data)
-        require(m["ProductBuildVersion"] == "24A437" and m["ProductVersion"] == "27.0", "iOS version")
-        choices = [v for v in m["BuildIdentities"] if v["Info"]["DeviceClass"] == "n104ap"]
-        require(choices and "iPhone12,1" in m["SupportedProductTypes"], "n104ap")
-        files = choices[0]["Manifest"]
-        dt = archive.read(TREE)
-        require(hashlib.sha384(dt).digest() == files["DeviceTree"]["Digest"], "DeviceTree")
-        for name, raw in (("BuildManifest.plist", data), (Path(TREE).name, dt)):
-            p = DEST / name
-            if p.exists():
-                require(p.read_bytes() == raw, "IPSW mismatch " + name)
-            else:
-                p.write_bytes(raw)
+        files = manifest(archive)
         for name in ("OS", SYSTEM, APP):
             entry = files[name]
             member = entry["Info"]["Path"]

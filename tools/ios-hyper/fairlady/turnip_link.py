@@ -16,10 +16,11 @@ prefix = "/hakios/lib"
 build = work / "obj"
 target = "src/freedreno/vulkan/libvulkan_freedreno.dylib"
 out = work / "libvulkan_freedreno.dylib"
+stub_dylib = None
 
 
 def imports(file):
-    return subprocess.check_output(["xcrun", "nm", "-m", "-u", file], text=True).splitlines()
+    return subprocess.check_output([os.environ["FL_DARWIN_NM"], "-m", "-u", file], text=True).splitlines()
 
 
 # A text-based linker export list, as external/turnip/build.sh:78-93.
@@ -40,16 +41,47 @@ tbd.write_text(f"--- !tapi-tbd\ntbd-version: 4\ntargets: [ {arch}-ios ]\n"
                f"install-name: '{prefix}/libtu-absent.dylib'\nexports:\n"
                f"  - targets: [ {arch}-ios ]\n    symbols: [\n      " +
                ",\n      ".join(sorted(missing)) + "\n    ]\n...\n")
+
+
+def make_weak_stub():
+    """A real dylib for Theos ld64, which cannot weak-link our text stub.
+
+    The dylib is never installed. It gives the final link names for symbols
+    that must remain weak and NULL at run time.
+    """
+    obj = work / "absent-weak-stub.o"
+    dylib = work / "absent-weak-stub.dylib"
+    assembly = work / "absent-weak-stub.s"
+    name = "arm64e-apple-ios16.0" if options.arm64e else "arm64-apple-ios16.0"
+    assembly.write_text(".text\n.p2align 2\n" + "".join(
+        f".globl {symbol}\n{symbol}:\n\tret\n" for symbol in sorted(missing)))
+    subprocess.run([os.environ["FL_DARWIN_CC"], "-target", name, "-c", str(assembly), "-o", str(obj)],
+                   cwd=build, check=True)
+    subprocess.run([os.environ["DARWIN_LD"], "-arch", arch, "-dylib", "-platform_version", "ios", "16.0", "16.0",
+                    "-install_name", f"{prefix}/libtu-absent.dylib", "-o", str(dylib), str(obj)],
+                   cwd=build, check=True)
+    return dylib
+
+
+weak_file = tbd
+if os.environ.get("FL_HOST_OS") != "Darwin":
+    stub_dylib = make_weak_stub()
+    weak_file = stub_dylib
 command = subprocess.check_output(["ninja", "-t", "commands", target], text=True, cwd=build).splitlines()[-1]
 args = shlex.split(command)
-if args[0] != subprocess.check_output(["xcrun", "-f", "clang++"], text=True).strip():
+if args[0] != os.environ["FL_DARWIN_CXX"]:
     raise ValueError("unexpected linker driver")
+# The build's cross file normally carries this already. Keep the second
+# link on the same ld64 (theos' on Linux) when an older cross file did not.
+ld_path = f"--ld-path={os.environ['DARWIN_LD']}"
+if not any(arg.startswith("--ld-path=") for arg in args):
+    args.insert(1, ld_path)
 args.remove("-Wl,-undefined,dynamic_lookup")
 args[args.index("-o")+1] = str(out)
 args[args.index("-Wl,-install_name,@rpath/libvulkan_freedreno.dylib")] = f"-Wl,-install_name,{prefix}/libvulkan_freedreno.dylib"
 if options.arm64e:
     args.append("-Wl,-adhoc_codesign")
-subprocess.run([*args, f"-Wl,-weak_library,{tbd}"], cwd=build, check=True)
+subprocess.run([*args, f"-Wl,-weak_library,{weak_file.resolve()}"], cwd=build, check=True)
 lines = imports(out)
 if any("dynamically looked up" in line for line in lines):
     raise ValueError("unresolved flat imports")

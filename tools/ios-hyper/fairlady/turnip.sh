@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 export PATH="$PWD/.tools/bison/bin:$PWD/.venv/bin:$PATH" PYTHONNOUSERSITE=1
+# shellcheck source=host.sh
+source "$PWD/tools/ios-hyper/fairlady/host.sh"
 python3 tools/ios-hyper/fairlady/sources.py mesa Adreno740
 root=$PWD
 d=$EXT/turnip
@@ -29,19 +31,22 @@ if [ -f "$d/mesa/$transport" ] && [ "$(git -C "$d/mesa" hash-object "$transport"
     mv "$scratch/$transport" "$d/mesa/$transport"
 fi
 git -C "$d/mesa" apply --reverse --check "$patch"
-sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+sdk=$FL_DARWIN_SDK
 cat > "$d/ios.cross" <<CROSS
 [binaries]
-c = ['$(xcrun -f clang)', '-target', '$target', '-isysroot', '$sdk']
-cpp = ['$(xcrun -f clang++)', '-target', '$target', '-isysroot', '$sdk', '-stdlib=libc++']
-objc = ['$(xcrun -f clang)', '-target', '$target', '-isysroot', '$sdk']
-ar = '$(xcrun -f ar)'
-ranlib = '$(xcrun -f ranlib)'
-strip = '$(xcrun -f strip)'
+c = ['$FL_DARWIN_CC', '-target', '$target', '-isysroot', '$sdk']
+cpp = ['$FL_DARWIN_CXX', '-target', '$target', '-isysroot', '$sdk', '-stdlib=libc++']
+objc = ['$FL_DARWIN_CC', '-target', '$target', '-isysroot', '$sdk']
+ar = '$FL_DARWIN_AR'
+ranlib = '$FL_DARWIN_RANLIB'
+strip = '$FL_DARWIN_STRIP'
 pkg-config = 'false'
 [built-in options]
 c_args = ['-DRW_SERVICE="HakiosGPU"', '-fstack-protector-strong']
 cpp_args = ['-DRW_SERVICE="HakiosGPU"', '-fstack-protector-strong']
+c_link_args = ['--ld-path=$DARWIN_LD']
+cpp_link_args = ['--ld-path=$DARWIN_LD']
+objc_link_args = ['--ld-path=$DARWIN_LD']
 [host_machine]
 system = 'darwin'
 cpu_family = 'aarch64'
@@ -50,7 +55,7 @@ endian = 'little'
 [properties]
 needs_exe_wrapper = true
 CROSS
-id=$( (cd "$d/mesa" && git rev-parse HEAD && git -c core.abbrev=9 diff --no-color) | shasum -a 256 | cut -c1-40)
+id=$( (cd "$d/mesa" && git rev-parse HEAD && git -c core.abbrev=9 diff --no-color) | fl_sha256 | cut -c1-40)
 meson setup "$d/obj" "$d/mesa" --cross-file "$d/ios.cross" --wrap-mode=nodownload \
     -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dfreedreno-kmds=darwin "-Dtu-darwin-abi-dir=$root/upstream/Adreno740" \
     -Dplatforms=macos -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dopengl=false -Dgles1=disabled \

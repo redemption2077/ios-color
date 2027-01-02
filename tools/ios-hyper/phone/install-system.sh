@@ -1,5 +1,5 @@
 #!/bin/bash
-# For OnePlus 15T see Documentation/fairlady.md. ColorOS on B, named ioshyper DSU.
+# For OnePlus 15T see Documentation/fairlady.md. ColorOS C.25, named ioshyper DSU.
 # tools/ios-hyper/phone/install-system.sh SYSTEM.apfs [64|128|256]: the FIRST install of the iOS system image on YOUR phone
 # (in HyperOS, USB debugging, root for the shell): Android's own Dynamic System Update makes a reserved file in /data (a
 # "DSU" of 64, 128 or 256 GB: iOS's storage, what Settings shows as its capacity -- asked when not given) with the system
@@ -134,10 +134,10 @@ OP64DDL1)
 	INSTALL_DIR='--install-dir /data/gsi/dsu/ioshyper --no-reboot'
 	[ "$(ad shell getprop ro.product.model)" = PLZ110 ] &&
 		[ "$(ad shell getprop ro.boot.prjname)" = 25821 ] &&
-		[ "$(ad shell getprop ro.boot.slot_suffix)" = _b ] &&
+		case "$(ad shell getprop ro.boot.slot_suffix)" in _a|_b) true ;; *) false ;; esac &&
 		[ "$(ad shell getprop ro.boot.vbmeta.device_state)" = unlocked ] &&
 		[ "$(ad shell getprop ro.build.version.ota)" = PLZ110_11.C.25_1250_202612042338 ] ||
-		die "expected unlocked PLZ110 C.25 running from B"
+		die "expected unlocked PLZ110 C.25 on slot A or B"
 	python3 "$(dirname "$0")/update-system.py" "$IMG" --check-install
 	[ "$(su_ 'getprop ro.gsid.image_running')" != 1 ] || die "already running a GSI"
 	[ "$(su_ 'gsi_tool status' | sed -n 1p)" = normal ] || die "a DSU already exists or gsid is unavailable"

@@ -2,6 +2,18 @@
 
 ## OnePlus 15T · 2027-01-02
 
+- Host setup and the build also run on Ubuntu 26.04 with Theos' cctools
+  ld64 and LLVM, and the same steps are documented for Windows WSL 2.
+  macOS with Xcode remains supported. The verified Linux host is Ubuntu
+  26.04 arm64; WSL 2 has not been run on Windows yet.
+- New builds keep the per-phone identity seed under `WORK`; an existing
+  seed under `private/PLZ110/config/` is still reused for compatibility.
+  A second phone needs its own `XDG_CONFIG_HOME`.
+- The PLZ110 flow still requires ColorOS C.25, but accepts it in either
+  slot. The menu goes into the inactive slot with a per-slot backup; the
+  active slot's stock C.25 digest, healthy-slot and no-OTA checks, and pre-write
+  verification remain. The inactive slot may hold any older firmware.
+  Only C.25 with ColorOS in B is hardware-tested.
 - A fresh 256 GB installation from the public build reached the Home Screen on PLZ110 C.25. Settings reported the full capacity.
 - The installer accepts empty `ioshyper` directories left by ColorOS after removal. It still refuses an existing DSU.
 - AA616 direct scanout at 120 Hz, Control Center brightness and load-based GPU clocks up to 726 MHz.

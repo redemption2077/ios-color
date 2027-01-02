@@ -41,7 +41,7 @@ PLZ110 (China) · 16 GB / 512 GB · ColorOS 17.0.2.301 CN01 · [Device photo](Do
 > [!WARNING]
 > This port is experimental. Installation changes boot storage. Verify your backups and [recovery steps](Documentation/fairlady.md#updates-and-recovery) first. Keep sensitive data and personal accounts off this device. [Security notes](SECURITY.md)
 
-Start with the **[OnePlus 15T guide](Documentation/fairlady.md)** for host setup, firmware checks, installation and data-preserving updates. You need an Apple Silicon Mac with Xcode, the iPhone12,1 IPSW for 24A437 and an unlocked, rooted PLZ110 running ColorOS on B.
+Start with the **[OnePlus 15T guide](Documentation/fairlady.md)** for host setup, firmware checks, installation and data-preserving updates. You need an Apple Silicon Mac with Xcode, or Ubuntu 26.04 (including Windows WSL 2), the iPhone12,1 IPSW for 24A437 and an unlocked, rooted PLZ110 running ColorOS C.25 in slot A or B. The menu is written to the inactive slot; only C.25 with ColorOS in B has been tested on hardware.
 
 ```sh
 export BOARD=fairlady
@@ -52,7 +52,7 @@ bash tools/ios-hyper/phone/pull-phone.sh "$PHONE_PULL"  # once per firmware vers
 bash ios-hyper-build.sh
 ```
 
-These commands read the phone's files and build locally. The output directory `build/ios-hyper/fairlady/out/` contains `boot_a-avb.img`, `system27.apfs` and `SHA256SUMS`. Keep your images and firmware private. Xiaomi owners should follow the [upstream guide](https://github.com/melvincarroz/ios-hyper#start-here).
+These commands read the phone's files and build locally. The output directory `build/ios-hyper/fairlady/out/` contains `boot-avb.img`, `system27.apfs` and `SHA256SUMS`. Keep your images and firmware private. Xiaomi owners should follow the [upstream guide](https://github.com/melvincarroz/ios-hyper#start-here).
 
 ## Contributing
 

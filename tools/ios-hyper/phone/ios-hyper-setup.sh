@@ -1,8 +1,8 @@
 #!/system/bin/sh
-# OnePlus 15T PLZ110 C.25, ColorOS on B (Documentation/fairlady.md)
-#   sh ios-hyper-setup.sh [--check] boot_a-avb.img SHA256
+# OnePlus 15T PLZ110 C.25, ColorOS in slot A or B (Documentation/fairlady.md)
+#   sh ios-hyper-setup.sh [--check] boot-avb.img SHA256
 #   sh ios-hyper-setup.sh [--check] --restore
-# Only inactive boot_a is written. Activation is separate. No firmware copy
+# Only the inactive boot partition is written. Activation is separate. No firmware copy
 # or automatic switch service on OnePlus. Restore leaves the DSU intact.
 #
 # Xiaomi only
@@ -46,21 +46,23 @@ popsicle|pandora) ;;
 OP64DDL1)
 	[ "$(getprop ro.product.model)" = PLZ110 ] && [ "$(getprop ro.boot.prjname)" = 25821 ] &&
 		[ "$(getprop ro.build.version.ota)" = PLZ110_11.C.25_1250_202612042338 ] &&
-		[ "$(getprop ro.boot.vbmeta.device_state)" = unlocked ] && [ "$(getprop ro.boot.slot_suffix)" = _b ] ||
-		die "expected unlocked PLZ110 C.25 running from B"
+		[ "$(getprop ro.boot.vbmeta.device_state)" = unlocked ] ||
+		die "expected unlocked PLZ110 C.25 on slot A or B"
 	DEVICE=fairlady ;;
 *) die "unsupported device $DEVICE" ;;
 esac
 RESTORE=
 if [ "$DEVICE" = fairlady ]; then
-	stock_a=b35ccccf9ebfc69fd461aec12d66f03ddcb4a56fec5d73be2f44bd7adbb0fbaa
+	# C.25's boot image (c25.json). The active slot must be this exact
+	# firmware; the inactive slot may hold any older firmware and is backed
+	# up before it is replaced.
+	stock_c25=243d55284f0a30f9d76bd8389a41f1167c79cd499ad76a9571f1a8395abf52d0
+	# Host tests run against file-backed partitions; a real phone has R empty
+	# and always uses the pinned firmware digest above.
+	if [ -n "$R" ]; then
+		stock_c25=${IOS_HYPER_TEST_STOCK_C25:-$stock_c25}
+	fi
 	backup=$R/data/adb/ios-hyper/stock
-fi
-if [ "$IMG" = --restore ]; then
-	[ "$DEVICE" = fairlady ] && [ "$#" = 1 ] || die "--restore is for PLZ110 only"
-	RESTORE=1
-	IMG=$backup/boot_a.img
-	WANT=$stock_a
 fi
 for other in popsicle pandora fairlady; do
 	[ "$other" = "$DEVICE" ] && continue
@@ -74,6 +76,11 @@ case $(getprop ro.boot.slot_suffix) in
 	*) die "HyperOS does not say which slot it runs from: nothing was changed" ;;
 esac
 say "Android runs from slot $H: the menu goes into slot $M"
+if [ "$IMG" = --restore ]; then
+	[ "$DEVICE" = fairlady ] && [ "$#" = 1 ] || die "--restore is for PLZ110 only"
+	RESTORE=1
+	IMG=$backup/boot_$M.img
+fi
 [ -f "$IMG" ] || die "no image $IMG"
 if [ -n "$WANT" ]; then
 	GOT=$(sha256sum "$IMG" | cut -d' ' -f1)
@@ -88,15 +95,22 @@ head -c 8 $BN/boot_$H | grep -q ANDROID! || die "boot_$H, the slot HyperOS runs 
 [ "$(dd if=$BN/boot_$H bs=1M skip=8 count=1 2>/dev/null | head -c 8)" != IOSHBOOT ] ||
 	die "boot_$H, the slot HyperOS runs from, holds the boot menu: not going on"
 if [ "$DEVICE" = fairlady ]; then
-	# PLZ110 has a complete, older firmware set in slot A. Never mix the
-	# two sets or activate the slot here. Only the menu's boot is replaced.
-	[ "$M" = a ] && [ "$BSZ" = 100663296 ] && [ "$SZ" = "$BSZ" ] && [ "${#WANT}" = 64 ] ||
-		die "expected a full PLZ110 boot_a image and its SHA-256"
+	# C.25 is fixed for this port, but ColorOS may be active in slot A or
+	# B. Never mix firmware or activate a slot here; only boot_$M changes.
+	head -c 8 $BN/boot_$M | grep -q ANDROID! || die "boot_$M, the menu's slot, holds no boot image: not going on"
+	[ "$BSZ" = 100663296 ] && [ "$SZ" = "$BSZ" ] || die "expected a full PLZ110 boot image"
+	[ -n "$RESTORE" ] || [ "${#WANT}" = 64 ] || die "expected the image's SHA-256"
 	menu_label() { dd if="$1" bs=4096 skip=2048 count=1 2>/dev/null | dd bs=1 skip=64 count=19 2>/dev/null; }
 	if [ -z "$RESTORE" ]; then
 		[ "$(menu_label "$IMG")" = "ios-hyper fairlady " ] &&
 			[ "$(dd if="$IMG" bs=4096 skip=2048 count=1 2>/dev/null | head -c 8)" = IOSHBOOT ] ||
 			die "no fairlady menu for this boot partition"
+		# An older image may autoboot boot_a only. The menu must look in
+		# the slot this installation targets, or it will not find itself.
+		dd if="$IMG" bs=4096 skip=1 count=2047 2>/dev/null | gzip -dc 2>/dev/null |
+			LC_ALL=C tr '\0' '\n' | LC_ALL=C grep -E '^boot_[ab](,boot_[ab])*$' |
+			grep -q -E "(^|,)boot_$M(,|$)" ||
+			die "this image's autoboot list does not include boot_$M: build again with the current ios-hyper"
 		[ "$(getprop ro.gsid.image_running)" != 1 ] &&
 			[ "$(cat "$R/metadata/gsi/dsu/active")" = ioshyper ] &&
 			[ -f "$R/metadata/gsi/dsu/ioshyper/complete" ] &&
@@ -105,43 +119,76 @@ if [ "$DEVICE" = fairlady ]; then
 	fi
 	ctl=android.hardware.boot.IBootControl/default
 	slot_value() { service call "$ctl" "$@" | sed -n 's/.*00000000 \(0000000[0-9]\).*/\1/p'; }
-	[ "$(slot_value 1)" = 00000001 ] && [ "$(slot_value 2)" = 00000001 ] &&
-		[ "$(slot_value 4)" = 00000000 ] && [ "$(slot_value 6 i32 1)" = 00000001 ] &&
-		[ "$(slot_value 7 i32 1)" = 00000001 ] || die "need a healthy, active ColorOS B and no OTA"
-	[ "$(blockdev --getro "$BN/boot_a")" = 0 ] || die "boot_a is read only"
-	[ "$(sha256sum "$BN/boot_b" | cut -c1-64)" = 243d55284f0a30f9d76bd8389a41f1167c79cd499ad76a9571f1a8395abf52d0 ] ||
-		die "boot_b is not stock PLZ110 C.25"
-	original=$(sha256sum "$BN/boot_a" | cut -c1-64)
-	if [ -e "$backup/boot_a.img" ]; then
-		[ -f "$backup/boot_a.img" ] && [ ! -L "$backup/boot_a.img" ] &&
-			[ "$(cat "$backup/SHA256SUMS")" = "$stock_a  boot_a.img" ] &&
-			[ "$(sha256sum "$backup/boot_a.img" | cut -c1-64)" = "$stock_a" ] || die "saved boot_a failed verification"
-		[ "$(menu_label "$BN/boot_a")" = "ios-hyper fairlady " ] ||
-			[ "$original" = "$stock_a" ] || die "boot_a changed outside ios-hyper"
+	# The boot control interface (Android AIDL): 1 getActiveBootSlot,
+	# 2 getCurrentSlot, 4 getSnapshotMergeStatus, 6 isSlotBootable,
+	# 7 isSlotMarkedSuccessful. Slot numbers are 0 for A, 1 for B.
+	h=1
+	[ "$H" = a ] && h=0
+	coloros_ready() {
+		[ "$(getprop ro.boot.slot_suffix)" = "_$H" ] &&
+			[ "$(slot_value 1)" = "0000000$h" ] &&
+			[ "$(slot_value 2)" = "0000000$h" ] &&
+			[ "$(slot_value 4)" = 00000000 ] &&
+			[ "$(slot_value 6 i32 $h)" = 00000001 ] &&
+			[ "$(slot_value 7 i32 $h)" = 00000001 ]
+	}
+	coloros_ready || die "need a healthy, active ColorOS C.25 on slot $H and no OTA"
+	[ "$(blockdev --getro "$BN/boot_$M")" = 0 ] || die "boot_$M is read only"
+	[ "$(sha256sum "$BN/boot_$H" | cut -c1-64)" = "$stock_c25" ] ||
+		die "boot_$H is not stock PLZ110 C.25"
+	original=$(sha256sum "$BN/boot_$M" | cut -c1-64)
+	if [ -e "$backup/boot_$M.img" ]; then
+		saved=
+		if [ -f "$backup/SHA256SUMS" ] && [ ! -L "$backup/SHA256SUMS" ]; then
+			saved=$(awk -v name="boot_$M.img" '$2 == name {print $1}' "$backup/SHA256SUMS" || true)
+		fi
+		[ -f "$backup/boot_$M.img" ] && [ ! -L "$backup/boot_$M.img" ] &&
+			[ -f "$backup/SHA256SUMS" ] && [ ! -L "$backup/SHA256SUMS" ] &&
+			[ "${#saved}" = 64 ] &&
+			[ "$(head -c 8 "$backup/boot_$M.img")" = "ANDROID!" ] &&
+			[ "$(stat -c %s "$backup/boot_$M.img")" = 100663296 ] &&
+			[ "$(sha256sum "$backup/boot_$M.img" | cut -c1-64)" = "$saved" ] ||
+			die "saved boot_$M failed verification"
+		[ "$(menu_label "$BN/boot_$M")" = "ios-hyper fairlady " ] ||
+			[ "$original" = "$saved" ] || die "boot_$M changed outside ios-hyper"
+		if [ -n "$RESTORE" ]; then
+			WANT=$saved
+		fi
 	else
-		[ "$original" = "$stock_a" ] ||
-			die "unrecognized PLZ110 slot A. Check its firmware before installing."
+		[ "$(menu_label "$BN/boot_$M")" != "ios-hyper fairlady " ] ||
+			die "boot_$M holds a menu but has no saved original; restore it from your own backup first"
 	fi
 	if [ -n "$RESTORE" ]; then
-		say "PLZ110: restore stock boot_a only. Keep ColorOS active and leave iOS data in the DSU."
-		[ "$original" != "$stock_a" ] || { say "boot_a is already stock"; exit 0; }
+		say "PLZ110: restore the saved boot_$M only. Keep ColorOS active and leave iOS data in the DSU."
+		[ "$original" != "$saved" ] || { say "boot_$M is already the saved original"; exit 0; }
 	else
-		say "PLZ110: inactive boot_a only. No firmware copy, automatic slot change or service."
+		say "PLZ110: inactive boot_$M only. No firmware copy, automatic slot change or service."
 	fi
 	[ -z "$CHECK" ] || exit 0
 	umask 077
 	mkdir -p "$backup"
-	if [ ! -e "$backup/boot_a.img" ]; then
-		dd if="$BN/boot_a" of="$backup/boot_a.tmp" bs=4M conv=fsync 2>/dev/null
-		[ "$(sha256sum "$backup/boot_a.tmp" | cut -c1-64)" = "$original" ] || die "backup did not verify"
-		printf '%s  boot_a.img\n' "$original" > "$backup/SHA256SUMS"
-		mv "$backup/boot_a.tmp" "$backup/boot_a.img"
+	if [ ! -e "$backup/boot_$M.img" ]; then
+		dd if="$BN/boot_$M" of="$backup/boot_$M.tmp" bs=4M conv=fsync 2>/dev/null
+		[ "$(sha256sum "$backup/boot_$M.tmp" | cut -c1-64)" = "$original" ] || die "backup did not verify"
+		if [ -f "$backup/SHA256SUMS" ]; then
+			grep -v "  boot_$M.img\$" "$backup/SHA256SUMS" > "$backup/SHA256SUMS.new" || true
+		else
+			: > "$backup/SHA256SUMS.new"
+		fi
+		printf '%s  boot_%s.img\n' "$original" "$M" >> "$backup/SHA256SUMS.new"
+		mv "$backup/SHA256SUMS.new" "$backup/SHA256SUMS"
+		mv "$backup/boot_$M.tmp" "$backup/boot_$M.img"
 	fi
-	[ "$(getprop ro.boot.slot_suffix)" = _b ] && [ "$(slot_value 1)" = 00000001 ] &&
-		[ "$(slot_value 4)" = 00000000 ] || die "active slot or OTA state changed"
-	dd if="$IMG" of="$BN/boot_a" bs=4M conv=fsync 2>/dev/null
-	[ "$(sha256sum "$BN/boot_a" | cut -c1-64)" = "$WANT" ] || die "boot_a differs. Stay on B"
-	say "boot_a verified. Boot Control still points at ColorOS B"
+	coloros_ready || die "active slot or OTA state changed"
+	[ "$(sha256sum "$BN/boot_$H" | cut -c1-64)" = "$stock_c25" ] ||
+		die "ColorOS slot $H changed before the write"
+	[ "$(sha256sum "$BN/boot_$M" | cut -c1-64)" = "$original" ] ||
+		die "boot_$M changed before the write"
+	[ "$(sha256sum "$IMG" | cut -c1-64)" = "$WANT" ] ||
+		die "the image changed before the write"
+	dd if="$IMG" of="$BN/boot_$M" bs=4M conv=fsync 2>/dev/null
+	[ "$(sha256sum "$BN/boot_$M" | cut -c1-64)" = "$WANT" ] || die "boot_$M differs. Stay on ColorOS slot $H"
+	say "boot_$M verified. Boot Control still points at ColorOS slot $H"
 	exit 0
 fi
 

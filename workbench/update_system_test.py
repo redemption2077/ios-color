@@ -189,11 +189,11 @@ shift
 exec sh -c "$*"
 '''
 # (slow to put a program into a session of its own, as a phone can be; "never": it does not start at all)
-FAKE_SETSID = '''#!/bin/sh
+FAKE_SETSID = """#!/bin/sh
 [ ! -e "$FAKE_PHONE/no-setsid" ] || exit 1
 sleep 0.3
-exec %s "$@"
-''' % shutil.which('setsid')
+exec python3 -c 'import os,sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+"""
 FAKE_GETPROP = '''#!/bin/sh
 cat "$FAKE_PHONE/props/$1" 2> /dev/null
 '''
@@ -206,11 +206,17 @@ echo "/dev/block/dm-50 999999999 1 900000000 1% /data"
 '''
 FAKE_BLOCKDEV = '''#!/bin/sh
 case $1 in
---getsize64) stat -c %s "$2" ;;
+--getsize64) wc -c < "$2" | tr -d ' ' ;;
 --getro) echo 0 ;;
 --flushbufs) sync ;;
 *) exit 1 ;;
 esac
+'''
+FAKE_STAT = '''#!/bin/sh
+# the phone's toybox stat -c %s FILE...; macOS' stat has no -c
+[ "$1" = -c ] && [ "$2" = %s ] || exit 1
+shift 2
+for f; do wc -c < "$f" | tr -d ' '; done
 '''
 FAKE_GSI_TOOL = r'''#!/usr/bin/env python3
 import json, os, signal, sys
@@ -256,7 +262,8 @@ class FakePhone:
         for d in (self.root / 'data/local/tmp', self.state / 'props', self.bin):
             d.mkdir(parents=True, exist_ok=True)
         for name, text in (('adb', FAKE_ADB), ('su', FAKE_SU), ('getprop', FAKE_GETPROP), ('id', FAKE_ID), ('df', FAKE_DF),
-                           ('blockdev', FAKE_BLOCKDEV), ('setsid', FAKE_SETSID), ('gsi_tool', FAKE_GSI_TOOL)):
+                           ('blockdev', FAKE_BLOCKDEV), ('stat', FAKE_STAT),
+                           ('setsid', FAKE_SETSID), ('gsi_tool', FAKE_GSI_TOOL)):
             (self.bin / name).write_text(text)
             (self.bin / name).chmod(0o755)
         self.set_state(gsi='installed')
@@ -340,7 +347,11 @@ class DsuPhone(FakePhone):
 
     def snapshot(self):
         copy = self.top / 'userdata.before'
-        subprocess.run(['cp', '--sparse=always', str(self.userdata), str(copy)], check=True)
+        if sys.platform == 'darwin':
+            # macOS cp has no --sparse; clone the APFS file instead.
+            subprocess.run(['cp', '-c', str(self.userdata), str(copy)], check=True)
+        else:
+            subprocess.run(['cp', '--sparse=always', str(self.userdata), str(copy)], check=True)
         return copy
 
 

@@ -18,12 +18,14 @@ stub id 'echo 0'
 stub sleep ''
 stub svc 'echo "svc $*" >> "$T/log"'
 stub reboot 'echo "reboot" >> "$T/log"'
-stub blockdev 'stat -c %s "$2"'
+stub blockdev 'wc -c < "$2" | tr -d " "'
+# the phone's toybox stat; macOS' stat has no -c
+stub stat 'for f; do :; done; wc -c < "$f" | tr -d " "'
 # shellcheck disable=SC2016
 stub getprop '. "$T/props"; case $1 in ro.product.device) echo popsicle ;; ro.boot.slot_suffix) echo "$slot" ;; sys.boot_completed) echo 1 ;; esac'
 # (the boot control service: transaction 9 makes a slot active, 1 says which is)
 # shellcheck disable=SC2016
-stub service 'case $3 in 9) echo "$5" > "$T/active"; echo "Result: Parcel(00000000    '"'....'"')" ;; 1) echo "Result: Parcel(00000000 0000000$(cat "$T/active")   '"'........'"')" ;; esac'
+stub service 'case $3 in 9) echo "$5" > "$T/active" ;; 1) echo "Result: Parcel(00000000 0000000$(cat "$T/active"))" ;; esac'
 PATH=$T/bin:$PATH
 
 # an image as ios-hyper-build.sh's: "ANDROID!", the packed kernel with the loader's partition names at 4 KB, the bundle at 8 MB
@@ -35,13 +37,16 @@ image() { # FILE NAMES
 }
 image "$T/new.img" boot_b,boot_a
 image "$T/old.img" boot_b
+image "$T/fairlady-old.img" boot_a
+printf 'ios-hyper fairlady ' | dd of="$T/fairlady-old.img" bs=1 seek=8388672 conv=notrunc 2>/dev/null
+old_digest=$(sha256sum "$T/fairlady-old.img" | cut -c1-64)
 
 # a slot as the boot control service counts them
 number() { if [ "$1" = a ]; then echo 0; else echo 1; fi; }
 phone() { # HYPEROS MENU
 	H=$1 M=$2
 	rm -rf "$T/phone"; mkdir -p "$BN" "$T/phone/data/local/tmp" "$T/phone/data/adb/service.d"
-	echo "slot=_$H" > "$T/props"; number "$H" > "$T/active"; : > "$T/log"
+	echo "slot=_$H" > "$T/props"; number "$H" > "$T/active"; cp "$T/active" "$T/current"; echo 0 > "$T/merge"; : > "$T/log"
 	for p in $CORE; do head -c 9000 /dev/urandom > "$BN/${p}_a"; cp "$BN/${p}_a" "$BN/${p}_b"; done
 	for p in $COPIED; do head -c 70000 /dev/urandom > "$BN/${p}_$H"; head -c 70000 /dev/zero > "$BN/${p}_$M"; done
 	{ printf 'ANDROID!'; head -c 9000000 /dev/urandom; } > "$BN/boot_$H"; truncate -s 96M "$BN/boot_$H" "$BN/boot_$M"
@@ -80,7 +85,7 @@ for way in "a b" "b a"; do
 	check "slot $M has HyperOS's firmware" copied
 	check "HyperOS's slot is as it was" untouched
 	check "still HyperOS's slot that starts" active "$H"
-	check "slot $M's backup is the empty one" eval '[ "$(stat -c %s "$T/phone/data/local/tmp/ios-hyper-backup/modem_$M.img")" = 70000 ] && [ "$(tr -d "\0" < "$T/phone/data/local/tmp/ios-hyper-backup/modem_$M.img" | wc -c)" = 0 ]'
+	check "slot $M's backup is the empty one" eval '[ "$(wc -c < "$T/phone/data/local/tmp/ios-hyper-backup/modem_$M.img" | tr -d " ")" = 70000 ] && [ "$(tr -d "\0" < "$T/phone/data/local/tmp/ios-hyper-backup/modem_$M.img" | wc -c | tr -d " ")" = 0 ]'
 	run ios-hyper-switch.sh --no-reboot; check "switch: slot $M starts" eval '[ $? = 0 ] && active $M'
 	number "$H" > "$T/active"
 	check "the service makes the menu's slot active again" eval 'service_ran && active $M'
@@ -101,48 +106,124 @@ done
 phone b a; refused "an old build into slot a" "only works in slot b" ios-hyper-setup.sh "$T/old.img"
 phone a b; run ios-hyper-setup.sh "$T/old.img"; check "an old build into slot b, as before" eval '[ $? = 0 ] && cmp -s "$T/old.img" "$BN/boot_b"'
 echo "slot=" > "$T/props"; refused "no slot said" "does not say which slot" ios-hyper-setup.sh "$T/new.img"
-# OnePlus C.25. Use the same file-backed slots. A stock hash mismatch
-# must stop before setup can enter the Xiaomi firmware-copy path.
-echo "--- OnePlus 15T, ColorOS on B"
-phone b a
-# shellcheck disable=SC2016
-stub getprop '. "$T/props"
+# OnePlus 15T C.25, either ColorOS slot. The active boot is stock C.25 and
+# the inactive one may hold any older firmware. Setup may only replace the
+# inactive boot and must leave ColorOS's slot untouched.
+for way in "b a" "a b"; do
+	# shellcheck disable=SC2086
+	phone $way
+	echo "--- OnePlus 15T C.25, ColorOS in slot $H, menu slot $M"
+	# shellcheck disable=SC2016
+	stub getprop '. "$T/props"
 case "$1" in
 	ro.product.device) echo OP64DDL1 ;;
 	ro.product.model) echo PLZ110 ;;
 	ro.boot.prjname) echo 25821 ;;
-	ro.build.version.ota) echo PLZ110_11.C.25_1250_202612042338 ;;
+	ro.build.version.ota) cat "$T/ota" ;;
 	ro.boot.vbmeta.device_state) echo unlocked ;;
 	ro.boot.slot_suffix) echo "$slot" ;;
 	sys.boot_completed) echo 1 ;;
 esac'
-# shellcheck disable=SC2016
-stub blockdev 'case "$1" in --getro) echo 0 ;; *) stat -c %s "$2" ;; esac'
-stub gsi_tool 'printf "installed\ndisabled\n"'
-# shellcheck disable=SC2016
-stub service 'case "$3" in
+	echo PLZ110_11.C.25_1250_202612042338 > "$T/ota"
+	# shellcheck disable=SC2016
+	stub blockdev 'case "$1" in --getro) echo 0 ;; *) wc -c < "$2" | tr -d " " ;; esac'
+	stub gsi_tool 'printf "installed\ndisabled\n"'
+	# shellcheck disable=SC2016
+	stub service 'case "$3" in
 	9) echo "$5" > "$T/active" ;;
 	1) echo "Result: Parcel(00000000 0000000$(cat "$T/active"))" ;;
-	2|6|7) echo "Result: Parcel(00000000 00000001)" ;;
-	4) echo "Result: Parcel(00000000 00000000)" ;;
+	2) echo "Result: Parcel(00000000 0000000$(cat "$T/current"))" ;;
+	4) echo "Result: Parcel(00000000 0000000$(cat "$T/merge"))" ;;
+	6|7) [ "$5" = "$(cat "$T/current")" ] && echo "Result: Parcel(00000000 00000001)" || echo "Result: Parcel(00000000 00000000)" ;;
 esac'
-cp "$T/new.img" "$BN/boot_a"
-refused "wrong menu label" "no fairlady menu" ios-hyper-switch.sh --no-reboot
-printf 'ios-hyper fairlady ' | dd of="$T/new.img" bs=1 seek=8388672 conv=notrunc 2>/dev/null
-cp "$T/new.img" "$BN/boot_a"
-digest=$(sha256sum "$T/new.img" | cut -c1-64)
-refused "no DSU" "disabled ios-hyper DSU" ios-hyper-switch.sh --no-reboot
-mkdir -p "$T/phone/metadata/gsi/dsu/ioshyper"
-echo ioshyper > "$T/phone/metadata/gsi/dsu/active"
-touch "$T/phone/metadata/gsi/dsu/ioshyper/complete"
-refused "no arbitrary boot images on B" "boot_b is not stock" ios-hyper-setup.sh "$T/new.img" "$digest"
-refused "no restore without a backup" "no image" ios-hyper-setup.sh --restore
-check "no automatic slot switch" eval '! service_ran && active b'
-refused "no Xiaomi restart shortcut" "boot menu" restart-to-ios.sh
-run ios-hyper-switch.sh --no-reboot
-check "explicit switch to A without restart" eval '[ $? = 0 ] && active a && untouched && [ ! -s "$T/log" ]'
-echo "slot=_a" > "$T/props"
-refused "never install from A" "running from B" ios-hyper-setup.sh --check "$T/new.img" "$digest"
+	# boot_H is the C.25 stock boot; boot_M is an arbitrary older boot that
+	# must be backed up. The test's file-backed phone reports boot_H's digest
+	# as the pinned C.25 constant used by setup and switch.
+	{ printf 'ANDROID!'; head -c 9000000 /dev/urandom; } > "$BN/boot_$H"; truncate -s 96M "$BN/boot_$H"
+	{ printf 'ANDROID!'; head -c 9000000 /dev/urandom; } > "$BN/boot_$M"; truncate -s 96M "$BN/boot_$M"
+	cp "$BN/boot_$H" "$T/boot_h.bak"; cp "$BN/boot_$M" "$T/boot_m.bak"
+	IOS_HYPER_TEST_STOCK_C25=$(sha256sum "$BN/boot_$H" | cut -c1-64)
+	export IOS_HYPER_TEST_STOCK_C25
+	sums > "$T/before"
+	image "$T/fairlady.img" boot_a,boot_b
+	printf 'ios-hyper fairlady ' | dd of="$T/fairlady.img" bs=1 seek=8388672 conv=notrunc 2>/dev/null
+	digest=$(sha256sum "$T/fairlady.img" | cut -c1-64)
+	mkdir -p "$T/phone/metadata/gsi/dsu/ioshyper"
+	echo ioshyper > "$T/phone/metadata/gsi/dsu/active"
+	touch "$T/phone/metadata/gsi/dsu/ioshyper/complete"
+	refused "switch before the setup" "does not hold the boot menu" ios-hyper-switch.sh --no-reboot
+	refused "no restore without a backup" "no image" ios-hyper-setup.sh --restore
+	refused "wrong menu label" "no fairlady menu" ios-hyper-setup.sh "$T/old.img" "$(sha256sum "$T/old.img" | cut -c1-64)"
+	# A pending OTA already points the bootloader at the other slot.
+	echo "$(number "$M")" > "$T/active"
+	refused "pending OTA" "need a healthy, active ColorOS C.25" ios-hyper-setup.sh --check "$T/fairlady.img" "$digest"
+	echo "$(number "$H")" > "$T/active"
+	echo 1 > "$T/merge"
+	refused "snapshot merge pending" "need a healthy, active ColorOS C.25" ios-hyper-setup.sh --check "$T/fairlady.img" "$digest"
+	echo 0 > "$T/merge"
+	cp "$BN/boot_$M" "$BN/boot_$H"
+	refused "active boot is not C.25" "is not stock PLZ110 C.25" ios-hyper-setup.sh --check "$T/fairlady.img" "$digest"
+	cp "$T/boot_h.bak" "$BN/boot_$H"
+	echo PLZ110_11.C.26_1250_202612042338 > "$T/ota"
+	refused "not C.25" "expected unlocked PLZ110 C.25" ios-hyper-setup.sh --check "$T/fairlady.img" "$digest"
+	echo PLZ110_11.C.25_1250_202612042338 > "$T/ota"
+	mv "$T/phone/metadata/gsi/dsu/ioshyper/complete" "$T/complete.bak"
+	refused "no DSU" "ios-hyper DSU must be installed" ios-hyper-setup.sh --check "$T/fairlady.img" "$digest"
+	mv "$T/complete.bak" "$T/phone/metadata/gsi/dsu/ioshyper/complete"
+	run ios-hyper-setup.sh --check "$T/fairlady.img" "$digest"; check "--check passes" [ $? = 0 ]
+	check "--check wrote nothing" eval 'untouched && [ ! -e "$T/phone/data/adb/ios-hyper/stock" ] && cmp -s "$BN/boot_$M" "$T/boot_m.bak"'
+	if [ "$M" = b ]; then
+		# A backup for the other slot must survive the new slot's backup.
+		mkdir -p "$T/phone/data/adb/ios-hyper/stock"
+		cp "$T/boot_m.bak" "$T/phone/data/adb/ios-hyper/stock/boot_a.img"
+		printf '%s  boot_a.img\n' "$(sha256sum "$T/boot_m.bak" | cut -c1-64)" > "$T/phone/data/adb/ios-hyper/stock/SHA256SUMS"
+	fi
+	run ios-hyper-setup.sh "$T/fairlady.img" "$digest"; check "the setup" [ $? = 0 ]
+	check "the menu is in boot_$M" cmp -s "$T/fairlady.img" "$BN/boot_$M"
+	check "ColorOS slot $H is as it was" untouched
+	check "ColorOS slot $H stays active" active "$H"
+	check "no automatic slot switch" eval '! service_ran && active $H'
+	check "slot $M's original is backed up" eval 'cmp -s "$T/boot_m.bak" "$T/phone/data/adb/ios-hyper/stock/boot_$M.img" && grep -q "  boot_$M.img\$" "$T/phone/data/adb/ios-hyper/stock/SHA256SUMS"'
+	if [ "$M" = b ]; then
+		check "the other slot's backup is kept" eval 'grep -q "  boot_a.img\$" "$T/phone/data/adb/ios-hyper/stock/SHA256SUMS" && cmp -s "$T/boot_m.bak" "$T/phone/data/adb/ios-hyper/stock/boot_a.img"'
+	fi
+	refused "no Xiaomi restart shortcut" "boot menu" restart-to-ios.sh
+	run ios-hyper-switch.sh --no-reboot; check "switch: slot $M starts" eval '[ $? = 0 ] && active $M'
+	number "$H" > "$T/active"; cp "$T/active" "$T/current"
+	run ios-hyper-setup.sh --restore; check "restore the inactive slot" eval '[ $? = 0 ] && cmp -s "$T/boot_m.bak" "$BN/boot_$M"'
+	cp "$BN/boot_$M" "$T/restored.bak"
+	{ printf 'ANDROID!'; head -c 9000000 /dev/urandom; } > "$BN/boot_$M"; truncate -s 96M "$BN/boot_$M"
+	refused "restore refuses a changed inactive boot" "changed outside ios-hyper" ios-hyper-setup.sh --restore
+	cp "$T/restored.bak" "$BN/boot_$M"
+	refused "switch after restore" "does not hold the boot menu" ios-hyper-switch.sh --no-reboot
+	run ios-hyper-setup.sh "$T/fairlady.img" "$digest"; check "install again" [ $? = 0 ]
+	B=$T/phone/data/adb/ios-hyper/stock
+	cp "$B/SHA256SUMS" "$T/sums.bak"
+	awk -v name="boot_$M.img" -v hash="0000000000000000000000000000000000000000000000000000000000000000" \
+		'$2 == name {print hash "  " name; next} {print}' "$B/SHA256SUMS" > "$B/SHA256SUMS.new"
+	mv "$B/SHA256SUMS.new" "$B/SHA256SUMS"
+	refused "a backup that differs from its record is refused" "saved boot_$M failed verification" ios-hyper-setup.sh --restore
+	cp "$T/sums.bak" "$B/SHA256SUMS"
+	mv "$B/SHA256SUMS" "$T/sums.bak"
+	refused "a backup without a digest record is refused" "saved boot_$M failed verification" ios-hyper-setup.sh --restore
+	mv "$T/sums.bak" "$B/SHA256SUMS"
+	cp "$BN/boot_$M" "$T/menu.bak"
+	{ printf 'ANDROID!'; head -c 9000000 /dev/urandom; } > "$BN/boot_$M"; truncate -s 96M "$BN/boot_$M"
+	refused "boot changed outside ios-hyper" "changed outside ios-hyper" ios-hyper-setup.sh --check "$T/fairlady.img" "$digest"
+	cp "$T/menu.bak" "$BN/boot_$M"
+	cp "$T/fairlady.img" "$BN/boot_$H"
+	refused "the menu in ColorOS's own slot" "holds the boot menu" ios-hyper-setup.sh --check "$T/fairlady.img" "$digest"
+	cp "$T/boot_h.bak" "$BN/boot_$H"
+	if [ "$M" = a ]; then
+		run ios-hyper-setup.sh "$T/fairlady-old.img" "$old_digest"
+		check "an image with autoboot=boot_a still works in slot a" [ $? = 0 ]
+		check "the old menu is in boot_a" cmp -s "$T/fairlady-old.img" "$BN/boot_a"
+	else
+		refused "an image with autoboot=boot_a cannot use slot b" "does not include boot_b" \
+			ios-hyper-setup.sh "$T/fairlady-old.img" "$old_digest"
+	fi
+done
+unset IOS_HYPER_TEST_STOCK_C25
 
 [ $bad = 0 ] && echo "slot-test.sh: all good"
 exit $bad

@@ -2,17 +2,21 @@
 
 [English](fairlady.md) · [设备配置](../arch/arm64/boot/dts/fairlady/) · [功能进度](../README.zh.md)
 
-适用机型为国行 PLZ110，项目 25821，Android 产品名 `OP64DDL1`。实测设备为 16 GB + 512 GB，ColorOS 17.0.2.301 CN01（`PLZ110_11.C.25_1250_202612042338`），AA616 面板、Adreno 840 v2。其他面板、固件和槽位布局尚未验证。
+适用机型为国行 PLZ110，项目 25821，Android 产品名 `OP64DDL1`。实测设备为 16 GB + 512 GB，ColorOS 17.0.2.301 CN01（`PLZ110_11.C.25_1250_202612042338`），AA616 面板、Adreno 840 v2。其他面板和固件尚未验证。构建和安装器仍要求 ColorOS C.25，但允许它位于 A 或 B 槽，菜单写入非活动槽；实机只验证过 C.25 且 ColorOS 位于 B 槽的组合。
 
 ## 当前实测范围
 
-实测机由 B 槽启动 ColorOS。A 槽原本标记为不可启动，保留了版本不同的底层固件。安装时仅替换 `boot_a`，不复制 B 槽固件，也不安装开机自动切槽服务。
+实测机由 B 槽启动 ColorOS。A 槽原本标记为不可启动，保留了版本不同的底层固件。安装时仅替换 `boot_a`，不复制 B 槽固件，也不安装开机自动切槽服务。代码会按当前活动槽选择非活动槽，但仍只接受 C.25。
 
-已验证八核运行、原生 UFS、重启后恢复 Data、打开「设置」、上滑回桌面和返回 ColorOS。128 GB 和 256 GB 两种 DSU 的系统卷均通过 `--compare` 读回校验。256 GB 从公开源码重新构建并全新安装，「关于本机」显示 256 GB。恢复原厂 `boot_a` 命令只在主机上验证过。
+已验证八核运行、原生 UFS、重启后恢复 Data、打开「设置」、上滑回桌面和返回 ColorOS。128 GB 和 256 GB 两种 DSU 的系统卷均通过 `--compare` 读回校验。256 GB 从公开源码重新构建并全新安装，「关于本机」显示 256 GB。恢复启动分区的操作只在主机上验证过。
 
-## 准备 Mac
+## 准备主机
 
-使用已选中完整 Xcode 的 Apple Silicon Mac，工作路径避免空格。首次构建建议预留约 100 GB，含输入文件和中间产物。开发环境使用 macOS 27.3、Xcode 27.3，主构建用 Python 3.15，Mu 使用独立的 Python 3.14 环境。
+构建可在**已选中完整 Xcode 的 Apple Silicon Mac**、**Linux** 或 **Windows 的 WSL 2** 上进行。Linux 和 WSL 使用 Theos 的 cctools ld64 与 LLVM，不依赖 Xcode；手机端步骤和生成的镜像相同。工作路径避免空格。首次构建建议预留约 100 GB，含 IPSW 和中间产物。已实测的 Linux 环境是 Ubuntu 26.04 arm64；WSL 2 使用相同步骤，但尚未在真实 Windows 上运行验证。Windows 图形向导仍只面向小米机型。
+
+### macOS
+
+已验证的 macOS 环境使用 macOS 27.3、Xcode 27.3，主构建用 Python 3.15，Mu 使用独立的 Python 3.14 环境。Linux 使用 Ubuntu 的 Python 虚拟环境；fairlady 工具只要求 Python 3.12 或更新版本。
 
 先装好 Android platform-tools 和 [rustup](https://rustup.rs/)。主机工具包括 [ipsw](https://formulae.brew.sh/formula/ipsw)、[ldid](https://formulae.brew.sh/formula/ldid) 和 [7-Zip](https://formulae.brew.sh/formula/sevenzip)。
 
@@ -33,9 +37,25 @@ rustup toolchain install nightly-2026-12-25 --profile minimal --component rust-s
 
 另需 [theos/sdks 的 iPhoneOS16.5.sdk](https://github.com/theos/sdks/tree/104bd6cc8924fcdef1cd9de0bd59d27b9272defb/iPhoneOS16.5.sdk)。默认放在 `.tools/theos/sdks/iPhoneOS16.5.sdk`。已有 Theos 时可设置 `THEOS` 指向含 `sdks/` 的目录。
 
+### Linux 与 Windows WSL 2
+
+使用 Ubuntu 26.04 或更新版本，可直接安装，也可装在 **WSL 2** 中；支持 x86_64 和 arm64。Windows 用户应把源码和构建产物放在 Ubuntu 的文件系统内，例如 `~/ios-color`，不要放在 `/mnt/c`。准备主机工具不会改动手机。
+
+```sh
+git clone https://github.com/redemption2077/ios-color.git
+cd ios-color
+bash tools/ios-hyper/fairlady/prepare-linux.sh --check
+bash tools/ios-hyper/fairlady/prepare-linux.sh --install
+export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+```
+
+脚本会安装 Ubuntu 软件包，把 Theos 的 Linux 工具链和 `iPhoneOS16.5.sdk` 放到 `.tools/theos`，安装带 `aarch64-apple-ios` 的 Rust 1.99.1、带 `rust-src` 的 `nightly-2026-12-25`、Python 环境、`ipsw` 和 `rcodesign`。LLVM 21 提供 clang 与 Mach-O 辅助工具，Theos 提供支持原生 arm64e 链接的 cctools ld64。Linux 上没有 Xcode 的 `codesign`，控制中心 bundle 由 `rcodesign` 签名。`--check` 只报告缺少的项目。
+
+Windows 的 WSL 2 还需要一条访问手机的 USB 通道：可用 [usbipd-win](https://github.com/dorssel/usbipd-win) 把设备附加到 WSL 并安装 Linux 的 `adb`/`fastboot`，也可在 WSL 中通过 `PATH` 上的包装脚本调用 Windows 的 `adb.exe`。手机脚本使用 `adb`，不要在 Ubuntu 内以 root 身份运行。
+
 ## 只读提取与本地构建
 
-准备 iPhone 11（iPhone12,1）的 iOS 27.0 / 24A437 IPSW。连接一台运行 ColorOS B 槽的手机，**打开 Wi-Fi** 和 USB 调试，确保 ADB Shell 已有 root 权限。首次提取要使用一个新目录，同一固件以后可以直接复用。
+准备 iPhone 11（iPhone12,1）的 iOS 27.0 / 24A437 IPSW。构建会校验其摘要和三个恢复卷；macOS 只读挂载，Linux/WSL 使用共享的 7-Zip 流程。连接一台运行 ColorOS C.25（A 或 B 槽均可）的手机，**打开 Wi-Fi** 和 USB 调试，确保 ADB Shell 已有 root 权限。首次提取要使用一个新目录，同一固件以后可以直接复用。
 
 ```sh
 export BOARD=fairlady
@@ -45,10 +65,11 @@ export IPSW="$HOME/Downloads/iPhone12,1_27.0_24A437_Restore.ipsw"
 bash tools/ios-hyper/phone/pull-phone.sh "$PHONE_PULL"
 ONLY=check bash ios-hyper-build.sh
 bash ios-hyper-build.sh
-(cd "$WORK/out" && shasum -a 256 -c SHA256SUMS)
+(cd "$WORK/out" && shasum -a 256 -c SHA256SUMS)          # macOS
+(cd "$WORK/out" && sha256sum -c SHA256SUMS)             # Linux/WSL
 ```
 
-提取完可以断开手机。构建会校验 IPSW 及其中三个卷的摘要，只读挂载原始卷，生成设备配置、Mu、XNU、用户态、系统卷和启动菜单。路径和变量可写入本地忽略的 `ios-hyper.conf`。更新时保留 `private/PLZ110/config/` 中的本机身份。不同设备使用不同的 `WORK`。
+提取完可以断开手机。构建会校验 IPSW 及其中三个卷的摘要，生成设备配置、Mu、XNU、用户态、系统卷和启动菜单；macOS 只读挂载原始卷，Linux/WSL 使用 7-Zip 解包。路径和变量可写入本地忽略的 `ios-hyper.conf`。没有身份种子的检出会把种子保存在 `$WORK/hakios/identity/fairlady`。已有的 `private/PLZ110/config/` 种子会为兼容而继续复用，且会被该检出中的每个 `WORK` 共用，应只分配给一台手机。为另一台手机构建时，请先把 `XDG_CONFIG_HOME` 设为新的目录。更新时保留各自的种子，不要两台手机共用一个身份。
 
 提取前在 ColorOS 中打开一次蓝牙，确认日期和时间正确。脚本会读取出厂无线校准数据、控制器地址和 PMIC 时钟偏移，配对密钥留在 ColorOS。请将这些数据、固件、成品镜像和实机日志保留在本地。
 
@@ -69,7 +90,7 @@ bash ios-hyper-build.sh
 
 首次启动默认沿用上游的资源裁剪。只有专门研究设置助理时才用 `ALLOW=purplebuddy STEP=small bash ios-hyper-build.sh` 保留完整资源，此变体尚未上机。
 
-结束后可以按逆序卸载三个只读卷。下次重建用户态前用 `ONLY=unpack bash ios-hyper-build.sh` 重新挂载。
+macOS 构建结束后可以按逆序卸载三个只读卷。下次重建用户态前用 `ONLY=unpack bash ios-hyper-build.sh` 重新挂载。
 
 ```sh
 hdiutil detach "$WORK/ios27/cryptex/app"
@@ -77,18 +98,20 @@ hdiutil detach "$WORK/ios27/cryptex/os"
 hdiutil detach "$WORK/ios27/rootfs"
 ```
 
+Linux 和 WSL 使用共享的 7-Zip 解包流程，不会挂载磁盘映像。需要重新解包时，删除 `$WORK/ios27`，再运行 `ONLY=unpack bash ios-hyper-build.sh`。
+
 ## 安装前
 
 > [!WARNING]
-> 以下操作会修改手机存储和启动状态，存在无法启动及数据丢失的风险。先阅读[安全说明](../SECURITY.md)。把个人数据、两槽关键分区和主备分区表备份到手机之外并核验。确认能用按键进入 bootloader fastboot，且有独立恢复 B 的办法。提前充足电，iOS 电量读数暂不可靠。
+> 以下操作会修改手机存储和启动状态，存在无法启动及数据丢失的风险。先阅读[安全说明](../SECURITY.md)。把个人数据、两槽关键分区和主备分区表备份到手机之外并核验。确认能用按键进入 bootloader fastboot，且有独立恢复 ColorOS 当前槽的办法。提前充足电，iOS 电量读数暂不可靠。
 
-确认 Bootloader 已解锁，B 槽当前活动并标为启动成功，没有待完成的 OTA 或快照合并。[安装器](../tools/ios-hyper/phone/ios-hyper-setup.sh)还会匹配原始启动分区摘要。同型号的另一台手机也可能因 A 槽历史不同而被拒绝。若检查失败，请先查清差异，保留所有保护条件。小米的 Windows 向导和跨槽复制流程不适用于 15T。
+确认 Bootloader 已解锁，ColorOS C.25 在 A 或 B 槽活动、健康并已标为启动成功，没有待完成的 OTA 或快照合并。[安装器](../tools/ios-hyper/phone/ios-hyper-setup.sh)会检查 PLZ110 型号和项目号、当前运行的 C.25、活动槽 boot 是否为原厂 C.25、非活动槽的原始 boot、后续安装的已保存备份、镜像标签和大小，以及保持 disabled 的 DSU。若检查失败，请先查清差异，保留所有保护条件。小米的 Windows 向导和跨槽复制流程不适用于 15T。
 
-**首次安装**先读取两槽原始启动分区的摘要，逐项比对安装脚本中的允许值，确认匹配再分配 DSU 空间。实测机有 root 权限且 B 槽 boot 与原厂一致。已经装过菜单时，A 槽内容会变化，应核验另外保存的原始备份。
+**首次安装**先读取活动槽的 boot，与安装脚本中的原厂 C.25 摘要（`stock_c25`）比对，确认匹配再分配 DSU 空间。非活动槽可以是任何旧版固件；安装器确认它是 boot 镜像后先备份，再只替换该槽的 boot 分区。实测机 B 槽是 C.25，A 槽保留上一版固件。已经装过菜单时，非活动槽内容会变化，应核验另外保存的原始备份。
 
 ```sh
 adb exec-out su -c 'sha256sum /dev/block/by-name/boot_a /dev/block/by-name/boot_b'
-grep -E 'stock_a=|boot_b.*= [[:xdigit:]]{64}' tools/ios-hyper/phone/ios-hyper-setup.sh
+grep -E 'stock_c25=' tools/ios-hyper/phone/ios-hyper-setup.sh
 ```
 
 ### 一、首次分配空间
@@ -114,21 +137,24 @@ python3 "$PHONE/update-system.py" "$OUT/system27.apfs" --compare
 先将文件放到 Android 临时目录并执行检查。这一步不写启动分区。
 
 ```sh
-(cd "$OUT" && shasum -a 256 -c SHA256SUMS)
-HASH=$(awk '$2 == "boot_a-avb.img" {print $1}' "$OUT/SHA256SUMS")
-adb push "$PHONE/ios-hyper-setup.sh" "$PHONE/ios-hyper-switch.sh" "$OUT/boot_a-avb.img" /data/local/tmp/
-adb shell "su -c 'cd /data/local/tmp && sh ios-hyper-setup.sh --check boot_a-avb.img $HASH'"
+(cd "$OUT" && shasum -a 256 -c SHA256SUMS)               # macOS
+(cd "$OUT" && sha256sum -c SHA256SUMS)                   # Linux/WSL
+HASH=$(awk '$2 == "boot-avb.img" {print $1}' "$OUT/SHA256SUMS")
+adb push "$PHONE/ios-hyper-setup.sh" "$PHONE/ios-hyper-switch.sh" "$OUT/boot-avb.img" /data/local/tmp/
+adb shell "su -c 'cd /data/local/tmp && sh ios-hyper-setup.sh --check boot-avb.img $HASH'"
 ```
 
-检查通过后，下面的命令会**备份并替换非活动的 `boot_a`**，随后读回校验。原始备份保存在 `/data/adb/ios-hyper/stock/boot_a.img`，仍需保留电脑上的独立备份。此时 B 槽仍为活动槽。
+安装器还会检查镜像加载器是否会搜索将要写入的槽。只搜索 `boot_a` 的旧镜像在写入 `boot_b` 时会被拒绝，需要使用当前构建脚本重新生成菜单。
+
+检查通过后，下面的命令会**备份并替换非活动槽的 boot 分区**（ColorOS 在 B 时写 `boot_a`，在 A 时写 `boot_b`），随后读回校验。ColorOS 所在槽保持活动。原始备份保存在 `/data/adb/ios-hyper/stock/boot_<slot>.img`，摘要记录在 `SHA256SUMS`，仍需保留电脑上的独立备份。
 
 ```sh
-adb shell "su -c 'cd /data/local/tmp && sh ios-hyper-setup.sh boot_a-avb.img $HASH'"
+adb shell "su -c 'cd /data/local/tmp && sh ios-hyper-setup.sh boot-avb.img $HASH'"
 ```
 
 ### 三、切换与启动
 
-下面的命令会**切到 A 并重启**。进菜单后按音量下选 iOS，短按电源确认。第一项 ColorOS 会返回 B。以后从 ColorOS 再进菜单，只需运行切换脚本。
+下面的命令会**切到菜单所在槽并重启**（即 ColorOS 当前未使用的槽）。进菜单后按音量下选 iOS，短按电源确认。第一项 ColorOS 会返回到它原先所在的槽。以后从 ColorOS 再进菜单，只需运行切换脚本。
 
 ```sh
 adb shell "su -c 'sh /data/local/tmp/ios-hyper-switch.sh'"
@@ -137,10 +163,10 @@ adb shell "su -c 'sh /data/local/tmp/ios-hyper-switch.sh'"
 ## 保留数据更新与恢复
 
 - **仅更新启动镜像**时，重复第二、三步即可，保留已安装的 DSU。
-- **更新系统卷**时，在 ColorOS B 执行 `python3 "$PHONE/update-system.py" "$OUT/system27.apfs"` 检查写入计划。确认后追加 `--write` 更新 System，完成后用 `--compare` 核对。Data 从第 2,042,368 个 4 KiB 块开始。更新器每次读取实际映射。若内核、注入库或服务列表有改动，同步更新匹配的启动镜像。
+- **更新系统卷**时，在当前运行的 ColorOS 中执行 `python3 "$PHONE/update-system.py" "$OUT/system27.apfs"` 检查写入计划。确认后追加 `--write` 更新 System，完成后用 `--compare` 核对。Data 从第 2,042,368 个 4 KiB 块开始。更新器每次读取实际映射。若内核、注入库或服务列表有改动，同步更新匹配的启动镜像。
 - **正常返回**时，五指同时按住屏幕约两秒。内核保存数据和日志后回到启动菜单，选 ColorOS。
-- **启动失败**时，能进菜单就先选 ColorOS。否则按键进入 bootloader fastboot。实测机可拔线，长按电源和音量上至震动，松开后在关机状态按住双音量和电源，进入 fastboot 后重新接线。核对设备身份，检查 `fastboot getvar slot-successful:b` 和 `fastboot getvar slot-unbootable:b`。仅在确认是目标设备且 B 健康时，依次执行 `fastboot set_active b` 和 `fastboot reboot`。
-- **移除菜单**时，回到 ColorOS B，推送当前安装脚本，先运行 `adb shell "su -c 'sh /data/local/tmp/ios-hyper-setup.sh --check --restore'"`。去掉 `--check` 会恢复并核对原始 `boot_a`，保留 DSU。原 A 仍可能无法启动，请保持 B 活动。
+- **启动失败**时，能进菜单就先选 ColorOS。否则按键进入 bootloader fastboot。实测机可拔线，长按电源和音量上至震动，松开后在关机状态按住双音量和电源，进入 fastboot 后重新接线。设 `H` 为菜单安装前 ColorOS 所在槽（实测机 `H=b`，ColorOS 在 A 时 `H=a`）。核对设备身份，检查 `fastboot getvar slot-successful:$H` 和 `fastboot getvar slot-unbootable:$H`。仅在确认是目标设备且该 ColorOS 槽健康时，依次执行 `fastboot set_active $H` 和 `fastboot reboot`。
+- **移除菜单**时，在当前运行的 ColorOS 中推送当前安装脚本，先运行 `adb shell "su -c 'sh /data/local/tmp/ios-hyper-setup.sh --check --restore'"`。去掉 `--check` 会恢复并核对非活动槽的原始 boot，保留 DSU。若菜单槽没有已保存的原始备份，安装器会拒绝恢复，请用独立备份处理。恢复后的槽仍可能无法启动，请保持 ColorOS 活动。
 - **彻底删除 iOS 存储**时，先确认活动 DSU 确为 `ioshyper`，另行保存所需数据。在 Android 上以 root 运行 `gsi_tool wipe` 会删除该 DSU 和**全部 iOS 用户数据**。日常升级无需执行。
 
 ## 移植要点
